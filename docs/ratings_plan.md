@@ -55,8 +55,8 @@ by verified NASPA link or unique full name.
 - HastyBot's level comes from the site-to-NASPA fit (about NASPA 1960–2130),
   rounded to 2050 by decision. Moving it moves every bot by the same amount, so
   it can be adjusted up to the switch.
-- The fixed ratings live in code or a small table, not in the bots' profile
-  JSON. Profiles still show them.
+- The fixed ratings live in code (`FixedBotRatings`). The switch also saves
+  them in the bots' profiles, for the profile page; rating never reads those.
 
 **Seeding.** When a player has no rating in a pool (for example, their first
 correspondence game), look at their other pools of the same variant with RD at
@@ -224,8 +224,9 @@ The real run needs a login that can write.
    being rated to finish.
 3. Catch up again (seconds), replay every game under v2, and write each
    player's v2 game ratings into their profile, in batches of user ids.
-   Puzzle ratings are kept; game ratings that v2 doesn't produce (bots'
-   floating ratings) are removed. Batches are safe because nothing else
+   Puzzle ratings are kept. Each bot on the ladder gets its fixed rating
+   (RD 0) in every pool it has played in, for the profile page; other game
+   ratings that v2 doesn't produce are removed. Batches are safe because nothing else
    writes ratings while paused.
 4. Set the setting to `2`. Games that end from now on are rated under v2.
 5. Wait 10 seconds, then rate the games that ended while paused after the
