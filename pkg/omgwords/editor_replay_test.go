@@ -146,3 +146,54 @@ func TestEditorReplayKeepsTypedRacks(t *testing.T) {
 	}
 	is.Equal(got, want)
 }
+
+// Correcting a move of an imported GCG keeps the rack the GCG wrote out, but
+// forgets an opponent's rack that only held the tiles of the move.
+func TestImportedRacksSurviveCorrections(t *testing.T) {
+	is := is.New(t)
+	svc := newService()
+	defer func() { cleanupConns(svc) }()
+	c := make(chan *entity.EventWrapper, 100)
+	svc.SetEventChannel(c)
+	go func() {
+		for range c {
+		}
+	}()
+	apikey, err := svc.userStore.GetAPIKey(context.Background(), "someuser")
+	is.NoErr(err)
+	ctx := apiserver.StoreAPIKeyInContext(ctxForTests(), apikey)
+
+	gcg := "#character-encoding UTF-8\n" +
+		"#player1 first First\n" +
+		"#player2 second Second\n" +
+		">first: AEIINTY 8F TIN +6 6\n" +
+		">second: X G7 X. +17 17\n"
+	r, err := svc.ImportGCG(ctx, connect.NewRequest(&omgwords_service.ImportGCGRequest{
+		Gcg:           gcg,
+		Lexicon:       "CSW24",
+		Rules:         &ipc.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english", VariantName: "classic"},
+		ChallengeRule: ipc.ChallengeRule_ChallengeRule_FIVE_POINT,
+	}))
+	is.NoErr(err)
+	gid := r.Msg.GameId
+
+	correct := func(evtNumber uint32, user, pos string, tiles []byte) []string {
+		_, err := svc.SendGameEvent(ctx, connect.NewRequest(&omgwords_service.AnnotatedGameEvent{
+			Event: &ipc.ClientGameplayEvent{
+				Type: ipc.ClientGameplayEvent_TILE_PLACEMENT, GameId: gid, PositionCoords: pos, MachineLetters: tiles,
+			},
+			UserId: user, EventNumber: evtNumber, Amendment: true,
+		}))
+		is.NoErr(err)
+		doc, err := svc.GetGameDocument(ctx, connect.NewRequest(&omgwords_service.GetGameDocumentRequest{GameId: gid}))
+		is.NoErr(err)
+		racks := []string{}
+		for _, e := range doc.Msg.Events {
+			racks = append(racks, rackLetters(e.Rack))
+		}
+		return racks
+	}
+
+	is.Equal(correct(0, "internal-first", "8F", []byte{25, 9, 14}), []string{"AEIINTY", "X"}) // YIN
+	is.Equal(correct(1, "internal-second", "G7", []byte{17, 0}), []string{"AEIINTY", "Q"})    // Q.
+}

@@ -184,6 +184,20 @@ func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, old 
 	return resolveKnownRacks(cfg, gdoc)
 }
 
+// NoteWrittenRack records the rack a file such as a GCG gives for a move as
+// known before it, as if typed, unless it holds only the move's own tiles:
+// then the move may be all that showed them, as for an opponent's rack.
+func NoteWrittenRack(evt *ipc.GameEvent) {
+	switch evt.Type {
+	case ipc.GameEvent_TILE_PLACEMENT_MOVE, ipc.GameEvent_EXCHANGE, ipc.GameEvent_PASS:
+	default:
+		return
+	}
+	if len(subtract(tilemapping.FromByteArr(evt.Rack), oldMoveRackTiles(evt))) > 0 {
+		evt.RackKnownBeforeMove = bytes.Clone(evt.Rack)
+	}
+}
+
 // oldMoveRackTiles returns the rack tiles a recorded move used.
 func oldMoveRackTiles(evt *ipc.GameEvent) tilemapping.MachineWord {
 	switch evt.Type {

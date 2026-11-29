@@ -976,10 +976,15 @@ func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent,
 		}, nil
 
 	case ipc.ClientGameplayEvent_PASS:
+		var knownRack []byte
+		if gdoc.Type == ipc.GameType_ANNOTATED {
+			knownRack = bytes.Clone(gdoc.Racks[playerid]) // a pass shows nothing
+		}
 		return &ipc.GameEvent{
-			Type:        ipc.GameEvent_PASS,
-			Rack:        gdoc.Racks[playerid],
-			PlayerIndex: gdoc.PlayerOnTurn,
+			Type:                ipc.GameEvent_PASS,
+			Rack:                gdoc.Racks[playerid],
+			RackKnownBeforeMove: knownRack,
+			PlayerIndex:         gdoc.PlayerOnTurn,
 		}, nil
 	case ipc.ClientGameplayEvent_EXCHANGE:
 		var mw []tilemapping.MachineLetter

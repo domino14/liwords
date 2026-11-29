@@ -282,3 +282,39 @@ func TestAnnotatedAmendmentPrefersTypedRackOverLeave(t *testing.T) {
 	is.Equal(amend(t, r, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "F.G"), sorted(englishBytes("ABCDEFG")))
 	is.Equal(amend(t, g, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "Q.I"), sorted(englishBytes("ACEFGIQ")))
 }
+
+// A pass keeps a typed rack for a correction too: typed ABCDEFG over an AERST
+// leave, then a pass corrected to B.D, still has ABCDEFG.
+func TestAnnotatedPassCorrectionKeepsTypedRack(t *testing.T) {
+	is := is.New(t)
+	g := newAnnotatedGameForTest(t, englishBytes("AEINRST"), nil)
+	annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "8D", "RETAINS")
+	enterRacks(t, g, nil, englishBytes("AEORSTX"))
+	annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "K8", "OX") // leaves AERST
+	pass(t, g)
+	enterRacks(t, g, nil, englishBytes("ABCDEFG"))
+	is.Equal(pass(t, g), sorted(englishBytes("ABCDEFG")))
+	is.Equal(amend(t, g, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "B.D"), sorted(englishBytes("ABCDEFG")))
+}
+
+// A rack a GCG writes out counts as typed, unless it holds only the move's
+// tiles, as an opponent's often does.
+func TestNoteWrittenRack(t *testing.T) {
+	is := is.New(t)
+	for _, tc := range []struct {
+		evt  *ipc.GameEvent
+		want []byte
+	}{
+		{&ipc.GameEvent{Type: ipc.GameEvent_TILE_PLACEMENT_MOVE, Rack: englishBytes("AEIINTY"), PlayedTiles: englishBytes("TIN")}, englishBytes("AEIINTY")},
+		{&ipc.GameEvent{Type: ipc.GameEvent_TILE_PLACEMENT_MOVE, Rack: englishBytes("X"), PlayedTiles: englishBytes("X.")}, nil},
+		{&ipc.GameEvent{Type: ipc.GameEvent_TILE_PLACEMENT_MOVE, Rack: append(englishBytes("A"), 0), PlayedTiles: []byte{1, 0x80 | 19}}, nil}, // A, blank as s
+		{&ipc.GameEvent{Type: ipc.GameEvent_EXCHANGE, Rack: englishBytes("QV"), Exchanged: englishBytes("QV")}, nil},
+		{&ipc.GameEvent{Type: ipc.GameEvent_EXCHANGE, Rack: englishBytes("QVW"), Exchanged: englishBytes("QV")}, englishBytes("QVW")},
+		{&ipc.GameEvent{Type: ipc.GameEvent_PASS, Rack: englishBytes("EH")}, englishBytes("EH")},
+		{&ipc.GameEvent{Type: ipc.GameEvent_PASS}, nil},
+		{&ipc.GameEvent{Type: ipc.GameEvent_END_RACK_PTS, Rack: englishBytes("EH")}, nil},
+	} {
+		NoteWrittenRack(tc.evt)
+		is.Equal(tc.evt.RackKnownBeforeMove, tc.want)
+	}
+}
