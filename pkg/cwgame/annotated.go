@@ -146,8 +146,8 @@ func revealTiles(cfg *wglconfig.Config, gdoc *ipc.GameDocument, p int, used []ti
 // RestoreRackForAmendment sets up the rack for re-playing an amended event:
 // the rack known before the old move showed its tiles. That keeps the tiles
 // the annotator typed and forgets the ones only the old move showed. If the
-// amended move then would not fit, the known rack must have held the old
-// move's tiles by mistake, so those not accounted for by earlier turns go.
+// amended move then would not fit, the known rack was wrong, and the tiles
+// it shares with the old move go: they were typed with that move in mind.
 func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, old *ipc.GameEvent,
 	amended *ipc.ClientGameplayEvent) error {
 
@@ -155,10 +155,18 @@ func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, old 
 	size := rackSizes(gdoc)[p]
 	before := tilemapping.FromByteArr(gdoc.Racks[p]) // known from earlier turns
 	oldMove := oldMoveRackTiles(old)
+	used, err := clientEventRackTiles(cfg, gdoc, amended)
+	if err != nil {
+		return err
+	}
 
 	var rack tilemapping.MachineWord
 	if len(old.RackKnownBeforeMove) > 0 {
+		// A typed rack replaced the leave, so the leave has no say here.
 		rack = tilemapping.FromByteArr(old.RackKnownBeforeMove)
+		if len(union(rack, used)) > size {
+			rack = subtract(rack, oldMove)
+		}
 	} else {
 		// Recorded before rack_known_before_move existed. The best guess is
 		// the old rack less the old move's tiles earlier turns don't explain.
@@ -166,15 +174,7 @@ func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, old 
 		if len(rack) > size {
 			return nil // keep the known rack from before the event
 		}
-	}
-
-	used, err := clientEventRackTiles(cfg, gdoc, amended)
-	if err != nil {
-		return err
-	}
-	if len(union(rack, used)) > size {
-		rack = union(before, subtract(rack, subtract(oldMove, before)))
-		if len(rack) > size {
+		if len(union(rack, used)) > size {
 			rack = before
 		}
 	}

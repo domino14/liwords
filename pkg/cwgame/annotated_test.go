@@ -265,3 +265,20 @@ func TestAnnotatedFailedMoveReturnsFill(t *testing.T) {
 	is.Equal(len(g.Racks[1]), 0)
 	is.NoErr(NewTileInventory(g, DefaultConfig.WGLConfig()).ValidateInvariants())
 }
+
+// A typed rack replaces the leave for good: if the corrected move doesn't fit
+// it, the typed rack loses the old move's tiles, and the leave stays out.
+func TestAnnotatedAmendmentPrefersTypedRackOverLeave(t *testing.T) {
+	is := is.New(t)
+	g := newAnnotatedGameForTest(t, englishBytes("AEINRST"), nil)
+	annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "8D", "RETAINS")
+	enterRacks(t, g, nil, englishBytes("AEORSTX"))
+	annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "K8", "OX") // leaves AERST
+	pass(t, g)
+	enterRacks(t, g, nil, englishBytes("ABCDEFG"))
+	is.Equal(annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "B.D"), sorted(englishBytes("ABCDEFG")))
+
+	r := proto.Clone(g).(*ipc.GameDocument)
+	is.Equal(amend(t, r, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "F.G"), sorted(englishBytes("ABCDEFG")))
+	is.Equal(amend(t, g, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "Q.I"), sorted(englishBytes("ACEFGIQ")))
+}
