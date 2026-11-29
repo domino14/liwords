@@ -92,24 +92,6 @@ type Profile struct {
 	AvatarUrl string
 }
 
-// GetRating gets a full Glicko-225 rating for this user, based on the
-// passed-in rating key.
-func (u *User) GetRating(ratingKey VariantKey) (*SingleRating, error) {
-	if u.Profile == nil {
-		return nil, errors.New("anonymous user has no rating")
-	}
-	defaultRating := NewDefaultRating(false)
-	if u.Profile.Ratings.Data == nil {
-		return defaultRating, nil
-	}
-	ratdict, ok := u.Profile.Ratings.Data[ratingKey]
-	if !ok {
-		// Ratings dictionary exists, but user has no rating for this variant.
-		return defaultRating, nil
-	}
-	return &ratdict, nil
-}
-
 func (u *User) GetProtoRatings() (map[string]*pb.ProfileUpdate_Rating, error) {
 	if u.Profile == nil {
 		return nil, errors.New("anonymous user has no rating")

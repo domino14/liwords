@@ -160,6 +160,22 @@ func (s RatingSystem) DisplayRating(u *entity.User, key entity.VariantKey) strin
 	return strconv.Itoa(int(math.Round(r.Rating))) + q
 }
 
+// CurrentRating is the rating a user plays a pool at: their saved rating, a
+// bot's fixed rating, or, with none saved, the rating they would start the
+// pool with. Seek rating checks use it.
+func (s RatingSystem) CurrentRating(u *entity.User, key entity.VariantKey) (*entity.SingleRating, error) {
+	if r, ok := s.FixedBotRatings[u.Username]; ok && u.IsBot {
+		return &entity.SingleRating{Rating: r, Volatility: s.Glicko.InitialVolatility}, nil
+	}
+	if u.Profile == nil {
+		return nil, errors.New("anonymous user has no rating")
+	}
+	if r, ok := u.Profile.Ratings.Data[key]; ok {
+		return &r, nil
+	}
+	return s.newRating(u.Profile.Ratings.Data, key, 0), nil
+}
+
 // newRating is the rating a player starts a pool with.
 //
 // With seeding on, it's their rating from another pool of the same variant

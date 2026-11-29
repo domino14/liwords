@@ -182,3 +182,33 @@ func TestLiveRatingSystemReads(t *testing.T) {
 	is.Equal(s.Version, 1)
 	is.Equal(f.reads, 2)
 }
+
+// Seek rating checks play a user at their saved rating, a bot at its fixed
+// rating, and an unrated user at the rating they would start with.
+func TestCurrentRating(t *testing.T) {
+	is := is.New(t)
+	sys := RatingSystemV2
+	csw := entity.VariantKey("CSW21.classic.regular")
+	corres := entity.VariantKey("CSW21.classic.corres")
+	u := &entity.User{Username: "p", Profile: &entity.Profile{Ratings: entity.Ratings{Data: map[entity.VariantKey]entity.SingleRating{
+		csw: {Rating: 1700, RatingDeviation: 100, Volatility: 0.06}}}}}
+	r, err := sys.CurrentRating(u, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1700.0)
+	r, err = sys.CurrentRating(u, corres)
+	is.NoErr(err)
+	is.Equal(*r, *sys.newRating(u.Profile.Ratings.Data, corres, 0))
+	is.Equal(r.Rating, 1700.0) // seeded
+	r, err = sys.CurrentRating(&entity.User{Username: "n", Profile: &entity.Profile{}}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1200.0)
+	r, err = sys.CurrentRating(&entity.User{Username: "BetterBot", IsBot: true}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1400.0)
+	// Under v1, an unrated user is at 1500, as before.
+	r, err = RatingSystemV1.CurrentRating(&entity.User{Username: "n", Profile: &entity.Profile{}}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1500.0)
+	_, err = sys.CurrentRating(&entity.User{Username: "anon"}, csw)
+	is.True(err != nil)
+}
