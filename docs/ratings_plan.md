@@ -169,8 +169,8 @@ ClickHouse instead (above), so the switch doesn't wait for it.
 - **Checked against the Python replay** on the same games (to 1e-6).
 - What the data turned out to need:
   - **End time** is `games.updated_at`. Finished games aren't touched
-    afterward (checked back to 2021), and for games that ended on time it is
-    the real end, unlike the timers' last move.
+    afterward, except by a league penalty (below), and for games that ended
+    on time it is the real end, unlike the timers' last move.
   - **Which games count:** rated mode and not aborted, cancelled or unfinished.
     This matches exactly the games that got ratings, in samples from 2020 to
     now. Older requests are stored in camelCase JSON (`ratingMode`,
@@ -178,9 +178,22 @@ ClickHouse instead (above), so the switch doesn't wait for it.
   - **Players** come from quickdata `pi[].user_id`. Until about 2022,
     `player0_id`/`player1_id` are swapped relative to the game's own order (which
     scores and `winner_idx` follow) in about half of games.
-  - **Early bots:** MacondoBot1–5 played about 5,000 games in August–September
-    2020. They're flagged as bots only in the game record and aren't on the
-    ladder, so those games aren't rated under v2.
+  - **Early bots:** MacondoBot1–5 (about 5,000 games in August–September
+    2020) were HastyBot under earlier names. They're flagged as bots only in
+    the game record, and are rated at HastyBot's fixed rating.
+  - **League penalties for cheating** (`CancelPlayerResults`, 182 games as of
+    November 2026) make the cheater lose each game of the season by 100. They
+    rewrite `game_players` scores and the game's `winner_idx` and
+    `updated_at`, but not quickdata's scores or the history. The replay finds
+    them by the mismatch, rates the penalized result, and takes the real end
+    time from the timers' last update.
+  - **Results:** for games that ended normally the winner comes from the
+    scores; `winner_idx` only decides quits. One 2023 game has a wrong
+    `winner_idx` (both indexes 1): the old GORM store skipped zero values on
+    update, so two saves with opposite winners left both set.
+  - **Five games are skipped:** they ended (on time or by triple challenge)
+    without final scores and were never rated: three stuck 2020 games closed
+    by a cleanup, and two false timeouts during a bad deploy in June 2023.
   - **Moderator rating resets** (6, in 2021–2022) are applied at their time.
   - **No recorded v1 ratings before about late October 2020** (roughly the
     first 20,000 games): quickdata has no `NewRatings` there. v1 history in
@@ -189,17 +202,21 @@ ClickHouse instead (above), so the switch doesn't wait for it.
     so ratings from games against older versions are slightly off; recent
     games outweigh them.
 
-### 4. Dry run
+### 4. Dry run (done)
 
-- Run against a copy or replica, never prod directly.
-- Compare per rating pool: distributions before and after, how many players move
-  more than 100 points, top lists.
-- Write the announcement. Everyone's rating moves, some by a lot.
+- A read-only extract of prod (10.36M rated games, about 70 minutes) and a
+  full v2 replay (about 10 seconds). The last year matches the Python replay
+  for every pool.
+- CSW classic's median is far lower than today (about 640, against about
+  1590), because the pool holds very many beginners who mostly play
+  BeginnerBot; about 1,600 established players end below 0. This is wanted:
+  beginners sit apart from experts. The top is about 200 lower than today.
+- No announcement.
 
 ### 5. Switch
 
 The full replay runs while the site runs normally; ratings stop changing only
-for about a minute.
+for a few minutes.
 
 1. Run the full replay up to now from prod, read-only, in batches. Games keep
    ending and getting v1 ratings meanwhile; those are kept in quickdata.
