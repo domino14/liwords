@@ -39,9 +39,9 @@ type SwitchOptions struct {
 type SwitchResult struct {
 	Data   *Data
 	Replay *Result
-	// Written profiles get their v2 game ratings; Cleared ones had game
-	// ratings but get none under v2 (bots, and players whose only games
-	// aren't rated). Both keep their puzzle ratings. NoProfile players have
+	// Written profiles get their v2 game ratings (a fixed-rating bot, its
+	// fixed rating in each pool it played); Cleared ones had game ratings
+	// but get none under v2 (players whose only games aren't rated). Both keep their puzzle ratings. NoProfile players have
 	// v2 ratings but no profile to write them to.
 	Written, Cleared, NoProfile int64
 	// GapRated games ended while ratings were paused, after the last read,
@@ -111,7 +111,7 @@ func Switch(ctx context.Context, pool *pgxpool.Pool, prev *Data, opts SwitchOpti
 	if opts.DryRun {
 		res.Data = d
 		res.Replay = Replay(gameplay.RatingSystemV2, d, ReplayOptions{})
-		if err := loadV2(ctx, conn.Conn(), res.Replay); err != nil {
+		if err := loadV2(ctx, conn.Conn(), profileRatings(gameplay.RatingSystemV2, d, res.Replay)); err != nil {
 			return nil, err
 		}
 		err := conn.QueryRow(ctx, `
@@ -156,7 +156,7 @@ func Switch(ctx context.Context, pool *pgxpool.Pool, prev *Data, opts SwitchOpti
 	log.Info().Int("rated", res.Replay.Rated).Interface("skipped", res.Replay.Skipped).
 		Int64("last-game", res.Replay.LastID).Msg("replayed")
 
-	if err := loadV2(ctx, conn.Conn(), res.Replay); err != nil {
+	if err := loadV2(ctx, conn.Conn(), profileRatings(gameplay.RatingSystemV2, d, res.Replay)); err != nil {
 		return fail(err)
 	}
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM rerate_v2 n
@@ -213,20 +213,52 @@ func Switch(ctx context.Context, pool *pgxpool.Pool, prev *Data, opts SwitchOpti
 	return res, nil
 }
 
-// loadV2 puts the replay's ratings into a temporary table, rerate_v2, on conn.
-func loadV2(ctx context.Context, conn *pgx.Conn, res *Result) error {
+// profileRatings are the game ratings to save in each profile: the replay's,
+// plus each fixed-rating bot's fixed rating (RD 0) in every pool it has
+// played in. Rating never reads a bot's saved rating, but the profile page
+// shows what's saved.
+func profileRatings(sys gameplay.RatingSystem, d *Data, res *Result) map[int64]map[entity.VariantKey]entity.SingleRating {
+	out := make(map[int64]map[entity.VariantKey]entity.SingleRating, len(res.Ratings))
+	for id, rs := range res.Ratings {
+		out[id] = rs
+	}
+	for i := range d.Games {
+		g := &d.Games[i]
+		for _, id := range g.Players {
+			u := d.Users[id]
+			r, ok := sys.FixedBotRatings[u.Username]
+			if !ok || !u.Bot {
+				continue
+			}
+			if out[id] == nil {
+				out[id] = map[entity.VariantKey]entity.SingleRating{}
+			}
+			key := d.Keys[g.Key]
+			end, _, _ := d.Result(g)
+			if cur, ok := out[id][key]; ok && cur.LastGameTimestamp >= end {
+				continue
+			}
+			out[id][key] = entity.SingleRating{Rating: r, RatingDeviation: 0,
+				Volatility: sys.Glicko.InitialVolatility, LastGameTimestamp: end}
+		}
+	}
+	return out
+}
+
+// loadV2 puts the ratings to save into a temporary table, rerate_v2, on conn.
+func loadV2(ctx context.Context, conn *pgx.Conn, ratings map[int64]map[entity.VariantKey]entity.SingleRating) error {
 	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE IF NOT EXISTS rerate_v2 (user_id int PRIMARY KEY, data jsonb NOT NULL);
 		TRUNCATE rerate_v2`); err != nil {
 		return err
 	}
-	ids := make([]int64, 0, len(res.Ratings))
-	for id := range res.Ratings {
+	ids := make([]int64, 0, len(ratings))
+	for id := range ratings {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	rows := make([][]any, 0, len(ids))
 	for _, id := range ids {
-		data, err := json.Marshal(res.Ratings[id])
+		data, err := json.Marshal(ratings[id])
 		if err != nil {
 			return err
 		}
