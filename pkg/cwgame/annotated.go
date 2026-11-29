@@ -144,39 +144,106 @@ func revealTiles(cfg *wglconfig.Config, gdoc *ipc.GameDocument, p int, used []ti
 }
 
 // RestoreRackForAmendment sets up the rack for re-playing an amended event:
-// the player's known rack before it, plus any tiles its old rack held that its
-// old move didn't use. The old move's tiles are dropped, since they may only
-// have been known through the move being replaced.
-func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, evt *ipc.GameEvent) error {
-	p := int(evt.PlayerIndex)
-	unused := tilemapping.FromByteArr(evt.Rack)
-	var err error
-	switch evt.Type {
-	case ipc.GameEvent_TILE_PLACEMENT_MOVE:
-		unused, err = tilemapping.Leave(unused, tilemapping.FromByteArr(evt.PlayedTiles), true)
-	case ipc.GameEvent_EXCHANGE:
-		unused, err = tilemapping.Leave(unused, tilemapping.FromByteArr(evt.Exchanged), false)
-	}
+// the rack known before the old move showed its tiles. That keeps the tiles
+// the annotator typed and forgets the ones only the old move showed. If the
+// amended move then would not fit, the known rack was wrong, and the tiles
+// it shares with the old move go: they were typed with that move in mind.
+func RestoreRackForAmendment(cfg *wglconfig.Config, gdoc *ipc.GameDocument, old *ipc.GameEvent,
+	amended *ipc.ClientGameplayEvent) error {
+
+	p := int(old.PlayerIndex)
+	size := rackSizes(gdoc)[p]
+	before := tilemapping.FromByteArr(gdoc.Racks[p]) // known from earlier turns
+	oldMove := oldMoveRackTiles(old)
+	used, err := clientEventRackTiles(cfg, gdoc, amended)
 	if err != nil {
-		unused = nil
+		return err
 	}
-	rack := tilemapping.FromByteArr(gdoc.Racks[p])
-	counts := map[tilemapping.MachineLetter]int{}
-	for _, t := range rack {
-		counts[t]++
-	}
-	for _, t := range unused {
-		if counts[t] > 0 {
-			counts[t]--
-		} else {
-			rack = append(rack, t)
+
+	var rack tilemapping.MachineWord
+	if len(old.RackKnownBeforeMove) > 0 {
+		// A typed rack replaced the leave, so the leave has no say here.
+		rack = tilemapping.FromByteArr(old.RackKnownBeforeMove)
+		if len(union(rack, used)) > size {
+			rack = subtract(rack, oldMove)
 		}
-	}
-	if len(rack) > rackSizes(gdoc)[p] {
-		return nil // keep the known rack from before the event
+	} else {
+		// Recorded before rack_known_before_move existed. The best guess is
+		// the old rack less the old move's tiles earlier turns don't explain.
+		rack = union(before, subtract(tilemapping.FromByteArr(old.Rack), subtract(oldMove, before)))
+		if len(rack) > size {
+			return nil // keep the known rack from before the event
+		}
+		if len(union(rack, used)) > size {
+			rack = before
+		}
 	}
 	if err := NewTileInventory(gdoc, cfg).SetRack(p, rack.ToByteArr()); err != nil {
 		return err
 	}
 	return resolveKnownRacks(cfg, gdoc)
+}
+
+// NoteWrittenRack records the rack a file such as a GCG gives for a move as
+// known before it, as if typed, unless it holds only the move's own tiles:
+// then the move may be all that showed them, as for an opponent's rack.
+func NoteWrittenRack(evt *ipc.GameEvent) {
+	switch evt.Type {
+	case ipc.GameEvent_TILE_PLACEMENT_MOVE, ipc.GameEvent_EXCHANGE, ipc.GameEvent_PASS:
+	default:
+		return
+	}
+	if len(subtract(tilemapping.FromByteArr(evt.Rack), oldMoveRackTiles(evt))) > 0 {
+		evt.RackKnownBeforeMove = bytes.Clone(evt.Rack)
+	}
+}
+
+// oldMoveRackTiles returns the rack tiles a recorded move used.
+func oldMoveRackTiles(evt *ipc.GameEvent) tilemapping.MachineWord {
+	switch evt.Type {
+	case ipc.GameEvent_TILE_PLACEMENT_MOVE:
+		return placedRackTiles(tilemapping.FromByteArr(evt.PlayedTiles))
+	case ipc.GameEvent_EXCHANGE:
+		return tilemapping.FromByteArr(evt.Exchanged)
+	}
+	return nil
+}
+
+// placedRackTiles turns a placement's tiles into the rack tiles it used:
+// play-through markers drop out and designated blanks become blanks.
+func placedRackTiles(played tilemapping.MachineWord) tilemapping.MachineWord {
+	var out tilemapping.MachineWord
+	for _, t := range played {
+		switch {
+		case t == 0:
+		case t.IsBlanked():
+			out = append(out, 0)
+		default:
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// subtract removes one copy of each of b's tiles from a, where a has it.
+func subtract(a, b tilemapping.MachineWord) tilemapping.MachineWord {
+	counts := map[tilemapping.MachineLetter]int{}
+	for _, t := range b {
+		counts[t]++
+	}
+	var out tilemapping.MachineWord
+	for _, t := range a {
+		if counts[t] > 0 {
+			counts[t]--
+		} else {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// union returns a plus the tiles of b that a lacks, so each letter appears
+// as many times as in whichever holds more of it.
+func union(a, b tilemapping.MachineWord) tilemapping.MachineWord {
+	return append(append(tilemapping.MachineWord{}, a...), subtract(b, a)...)
 }
