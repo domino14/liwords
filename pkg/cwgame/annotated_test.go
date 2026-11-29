@@ -35,10 +35,7 @@ func enterRacks(t *testing.T, g *ipc.GameDocument, racks ...[]byte) {
 // annotate sends a move, or a pass if tiles is empty, and returns the rack
 // it recorded.
 func annotate(t *testing.T, g *ipc.GameDocument, typ ipc.ClientGameplayEvent_EventType, pos, tiles string) []byte {
-	e := &ipc.ClientGameplayEvent{Type: typ, GameId: g.Uid, PositionCoords: pos}
-	if tiles != "" {
-		e.MachineLetters = englishBytes(tiles)
-	}
+	e := clientEvent(g, typ, pos, tiles)
 	if err := ProcessGameplayEvent(ctxForTests(), DefaultConfig.WGLConfig(), e, g.Players[g.PlayerOnTurn].UserId, g); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +43,27 @@ func annotate(t *testing.T, g *ipc.GameDocument, typ ipc.ClientGameplayEvent_Eve
 		t.Fatal(err)
 	}
 	return sorted(g.Events[len(g.Events)-1].Rack)
+}
+
+func clientEvent(g *ipc.GameDocument, typ ipc.ClientGameplayEvent_EventType, pos, tiles string) *ipc.ClientGameplayEvent {
+	e := &ipc.ClientGameplayEvent{Type: typ, GameId: g.Uid, PositionCoords: pos}
+	if tiles != "" {
+		e.MachineLetters = englishBytes(tiles)
+	}
+	return e
+}
+
+// amend re-plays event i as the given move, the way handleAmendment does
+// (later events are dropped), and returns the rack it recorded.
+func amend(t *testing.T, g *ipc.GameDocument, i int, typ ipc.ClientGameplayEvent_EventType, pos, tiles string) []byte {
+	old := g.Events[i]
+	if err := ReplayEvents(ctxForTests(), DefaultConfig.WGLConfig(), g, g.Events[:i], false); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestoreRackForAmendment(DefaultConfig.WGLConfig(), g, old, clientEvent(g, typ, pos, tiles)); err != nil {
+		t.Fatal(err)
+	}
+	return annotate(t, g, typ, pos, tiles)
 }
 
 func pass(t *testing.T, g *ipc.GameDocument) []byte {
@@ -167,10 +185,7 @@ func TestAnnotatedAmendmentForgetsOldMoveTiles(t *testing.T) {
 		}
 		annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "D.G")
 
-		old := g.Events[1]
-		is.NoErr(ReplayEvents(ctxForTests(), DefaultConfig.WGLConfig(), g, g.Events[:1], false))
-		is.NoErr(RestoreRackForAmendment(DefaultConfig.WGLConfig(), g, old))
-		got := annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "D7", "C.T")
+		got := amend(t, g, 1, ipc.ClientGameplayEvent_TILE_PLACEMENT, "D7", "C.T")
 		is.Equal(got, sorted(englishBytes(tc.want)))
 	}
 }
@@ -185,10 +200,57 @@ func TestAnnotatedAmendmentKeepsEarlierKnownTiles(t *testing.T) {
 	pass(t, g)
 	is.Equal(annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "K8", "OX"), sorted(englishBytes("OX")))
 
-	old := g.Events[3]
-	is.NoErr(ReplayEvents(ctxForTests(), DefaultConfig.WGLConfig(), g, g.Events[:3], false))
-	is.NoErr(RestoreRackForAmendment(DefaultConfig.WGLConfig(), g, old))
-	is.Equal(annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "J7", "X."), sorted(englishBytes("ABCDEFX")))
+	is.Equal(amend(t, g, 3, ipc.ClientGameplayEvent_TILE_PLACEMENT, "J7", "X."), sorted(englishBytes("ABCDEFX")))
+}
+
+// Correcting a move keeps a typed rack the corrected move also fits, even
+// where the old move used a tile it shares with the leave (#2397: AEIINTY,
+// TINT corrected to TINY, came back as AEINTY).
+func TestAnnotatedAmendmentKeepsTypedRack(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool // recorded before rack_known_before_move existed
+		leave  bool // AEINT kept from an earlier turn
+	}{
+		{"typed", false, false},
+		{"typed over a leave", false, true},
+		{"legacy, typed over a leave", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := is.New(t)
+			g := newAnnotatedGameForTest(t, englishBytes("AEINRST"), nil)
+			annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "8D", "RETAINS")
+			if tc.leave {
+				enterRacks(t, g, nil, englishBytes("AEINOTX"))
+				annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "K8", "OX")
+				is.Equal(sorted(g.Racks[1]), sorted(englishBytes("AEINT")))
+				pass(t, g)
+			}
+			enterRacks(t, g, nil, englishBytes("AEIINTY"))
+			is.Equal(annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "F5", "INT."), sorted(englishBytes("AEIINTY")))
+
+			i := len(g.Events) - 1
+			if tc.legacy {
+				g.Events[i].RackKnownBeforeMove = nil
+			}
+			is.Equal(amend(t, g, i, ipc.ClientGameplayEvent_TILE_PLACEMENT, "F5", "INY."), sorted(englishBytes("AEIINTY")))
+		})
+	}
+}
+
+// A tile only the old move showed is forgotten even when the corrected move
+// fits alongside it.
+func TestAnnotatedAmendmentForgetsShownTileThatStillFits(t *testing.T) {
+	is := is.New(t)
+	for _, legacy := range []bool{false, true} {
+		g := newAnnotatedGameForTest(t, englishBytes("AEINRST"), nil)
+		annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "8D", "RETAINS")
+		annotate(t, g, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "D.G")
+		if legacy {
+			g.Events[1].RackKnownBeforeMove = nil
+		}
+		is.Equal(amend(t, g, 1, ipc.ClientGameplayEvent_TILE_PLACEMENT, "E7", "D."), englishBytes("D"))
+	}
 }
 
 // A failed move must still put the top-up back: an amendment that can't

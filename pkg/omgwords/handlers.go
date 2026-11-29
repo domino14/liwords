@@ -174,7 +174,7 @@ func handleAmendment(ctx context.Context, cfg *wglconfig.Config, userID string,
 		}
 		cwgame.LogTileState(gdocClone, "after-replay")
 
-		err = cwgame.RestoreRackForAmendment(cfg, gdocClone, g.Events[evtIndex])
+		err = cwgame.RestoreRackForAmendment(cfg, gdocClone, g.Events[evtIndex], evt)
 		if err != nil {
 			return false, apiserver.InvalidArg(err.Error())
 		}
