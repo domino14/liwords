@@ -20,6 +20,9 @@ import (
 type ExtractOptions struct {
 	BatchSize int64         // game ids per query
 	Pause     time.Duration // between queries, to keep the load light
+	// KeepPenalties and KeepCurrent reuse prev's penalties and saved
+	// ratings instead of reading them again, for a quick catch-up.
+	KeepPenalties, KeepCurrent bool
 }
 
 // gameRow is one finished game as read.
@@ -107,11 +110,15 @@ func Extract(ctx context.Context, pool *pgxpool.Pool, prev *Data, opts ExtractOp
 	}
 	d.MaxID = maxID
 
-	// Read every time: a penalty can come after the game was read.
-	if d.Penalties, err = readPenalties(ctx, pool); err != nil {
+	// Read every time unless kept: a penalty can come after the game was read.
+	if opts.KeepPenalties && prev != nil {
+		d.Penalties = prev.Penalties
+	} else if d.Penalties, err = readPenalties(ctx, pool); err != nil {
 		return nil, fmt.Errorf("penalties: %w", err)
 	}
-	if d.Current, err = readCurrentRatings(ctx, pool); err != nil {
+	if opts.KeepCurrent && prev != nil {
+		d.Current = prev.Current
+	} else if d.Current, err = readCurrentRatings(ctx, pool); err != nil {
 		return nil, fmt.Errorf("current ratings: %w", err)
 	}
 	return d, nil

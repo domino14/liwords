@@ -213,26 +213,39 @@ ClickHouse instead (above), so the switch doesn't wait for it.
   beginners sit apart from experts. The top is about 200 lower than today.
 - No announcement.
 
-### 5. Switch
+### 5. Switch (`rerate switch`)
 
-The full replay runs while the site runs normally; ratings stop changing only
-for a few minutes.
+`rerate switch -from <recent extract>` does it all; `-dry-run` first says how
+many profiles it would write and changes nothing (a read-only login works).
+The real run needs a login that can write.
 
-1. Run the full replay up to now from prod, read-only, in batches. Games keep
-   ending and getting v1 ratings meanwhile; those are kept in quickdata.
-2. Set `config:rating-system` to `paused`.
-3. Catch up on every game that ended since the replay's last game.
-4. In one transaction, write every player's v2 ratings into their profile and
-   set the setting to `2`. Replace only game rating keys inside the ratings
-   JSON, so a puzzle rating written at the same moment isn't lost.
-5. Rate any game that ended between the catch-up's read and the switch (a
-   few seconds' worth) under v2.
-6. Record the switch time; ClickHouse's `rating_systems` table uses it as v2's
+1. Catch up the extract while ratings run normally.
+2. Set `config:rating-system` to `paused`, and wait 10 seconds for games
+   being rated to finish.
+3. Catch up again (seconds), replay every game under v2, and write each
+   player's v2 game ratings into their profile, in batches of user ids.
+   Puzzle ratings are kept; game ratings that v2 doesn't produce (bots'
+   floating ratings) are removed. Batches are safe because nothing else
+   writes ratings while paused.
+4. Set the setting to `2`. Games that end from now on are rated under v2.
+5. Wait 10 seconds, then rate the games that ended while paused after the
+   last read, through the same profile update as game end. Games rated as
+   they ended have ratings in their quickdata and are left alone.
+6. Log the switch time; ClickHouse's `rating_systems` table uses it as v2's
    go-live date.
+
+If it fails before writing a profile, the setting goes back to `1`. If it
+fails while writing, ratings stay paused, and running it again finishes.
+Ratings are paused for two or three minutes; games carry on and nothing
+waits.
 
 Games in progress keep going. One that ends after the switch is rated under
 v2, as if it had been part of the replay; its header still shows the v1
 rating it started with.
+
+After the switch, deploy the follow-up: the lobby's established-only seek
+filter (RD 90 in the front end) and league placement (which should leave out
+puzzle ratings, still on the old scale).
 
 ### 6. Remove the old copies
 
