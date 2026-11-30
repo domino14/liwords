@@ -273,6 +273,12 @@ played, RD aged to now wherever it's shown or checked, and league placement
 - Stop writing the `liststats` Ratings rows (stat_type 20) if they still exist.
 - Remove quickdata's `OriginalRatings`/`NewRatings` once ClickHouse has loaded
   v1.
+- Simplify the rating-system setting. Drop the `1` value and v1 as a live
+  system: unset or `2` means v2. Displays and seek checks then use v2
+  directly, so `LiveRatingSystem` and its 5-second cache go. Keep `paused`,
+  read fresh at game end (one primary-key read per rated game): applying later
+  league penalties and any future v3 switch need it. Keep `RatingSystemV1` in
+  code for the rerate tool.
 
 ## Later, not part of this plan
 
