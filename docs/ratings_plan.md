@@ -11,9 +11,8 @@ Ratings today are wrong in three ways:
 - **Bots float, and they drift.** Bots play 70–80% of rated games, and Glicko
   treats them as well-measured opponents (every bot sits at the RD floor, 60), so
   their drift spreads into every human rating. A bot plays the same as it did
-  at launch, but its rating random-walks 50–130 points
-  a week, and the same bot sits at very different levels in different rating
-  pools. BeginnerBot reached 2255 in CSW ultrablitz.
+  at launch, but its rating random-walks 50–130 points a week, and the same bot
+  sits at very different levels in different rating pools. BeginnerBot reached 2255 in CSW ultrablitz.
 - **The curve is too steep.** The site predicts ten-to-one odds at 400 points
   apart. Real human-vs-human results show ten-to-one at about 505. NASPA's curve
   is ten-to-one at 722.
