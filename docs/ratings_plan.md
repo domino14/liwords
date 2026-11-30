@@ -55,8 +55,8 @@ by verified NASPA link or unique full name.
 - HastyBot's level comes from the site-to-NASPA fit (about NASPA 1960–2130),
   rounded to 2050 by decision. Moving it moves every bot by the same amount, so
   it can be adjusted up to the switch.
-- The fixed ratings live in code or a small table, not in the bots' profile
-  JSON. Profiles still show them.
+- The fixed ratings live in code (`FixedBotRatings`). The switch also saves
+  them in the bots' profiles, for the profile page; rating never reads those.
 
 **Seeding.** When a player has no rating in a pool (for example, their first
 correspondence game), look at their other pools of the same variant with RD at
@@ -226,32 +226,59 @@ ClickHouse instead (above), so the switch doesn't wait for it.
   beginners sit apart from experts. The top is about 200 lower than today.
 - No announcement.
 
-### 5. Switch
+### 5. Switch (`rerate switch`)
 
-The full replay runs while the site runs normally; ratings stop changing only
-for a few minutes.
+`rerate switch -from <recent extract>` does it all; `-dry-run` first says how
+many profiles it would write and changes nothing (a read-only login works).
+The real run needs a login that can write.
 
-1. Run the full replay up to now from prod, read-only, in batches. Games keep
-   ending and getting v1 ratings meanwhile; those are kept in quickdata.
-2. Set `config:rating-system` to `paused`.
-3. Catch up on every game that ended since the replay's last game.
-4. In one transaction, write every player's v2 ratings into their profile and
-   set the setting to `2`. Replace only game rating keys inside the ratings
-   JSON, so a puzzle rating written at the same moment isn't lost.
-5. Rate any game that ended between the catch-up's read and the switch (a
-   few seconds' worth) under v2.
-6. Record the switch time; ClickHouse's `rating_systems` table uses it as v2's
+Before it, the servers must run the same rating code as the replay
+(#2395's aged seeding, #2401's pools): after the switch, they rate new games
+and those ratings must continue the replay. Not between 18:00 and 22:00 UTC
+(the database backup).
+
+1. Catch up the extract while ratings run normally.
+2. Set `config:rating-system` to `paused`, and wait 10 seconds for games
+   being rated to finish.
+3. Catch up again (seconds), replay every game under v2, and write each
+   player's v2 game ratings into their profile, in batches of user ids.
+   Puzzle ratings are kept. Each bot on the ladder gets its fixed rating
+   (RD 0) in every pool it has played in, for the profile page; other game
+   ratings that v2 doesn't produce are removed. Batches are safe because nothing else
+   writes ratings while paused.
+4. Set the setting to `2`. Games that end from now on are rated under v2.
+5. Wait 10 seconds, then rate the games that ended while paused after the
+   last read, through the same profile update as game end. Games rated as
+   they ended have ratings in their quickdata and are left alone.
+6. Log the switch time; ClickHouse's `rating_systems` table uses it as v2's
    go-live date.
+
+If it fails before writing a profile, the setting goes back to `1`. If it
+fails while writing, ratings stay paused, and running it again finishes.
+Ratings are paused for two or three minutes; games carry on and nothing
+waits.
 
 Games in progress keep going. One that ends after the switch is rated under
 v2, as if it had been part of the replay; its header still shows the v1
 rating it started with.
+
+Right after the switch, deploy the follow-up (#2400): the lobby's
+established-only seek filter (RD 90 in the front end), the 1200 starting
+rating shown in the front end, seek rating ranges for pools a player hasn't
+played, RD aged to now wherever it's shown or checked, and league placement
+(which should leave out puzzle ratings, still on the old scale).
 
 ### 6. Remove the old copies
 
 - Stop writing the `liststats` Ratings rows (stat_type 20) if they still exist.
 - Remove quickdata's `OriginalRatings`/`NewRatings` once ClickHouse has loaded
   v1.
+- Simplify the rating-system setting. Drop the `1` value and v1 as a live
+  system: unset or `2` means v2. Displays and seek checks then use v2
+  directly, so `LiveRatingSystem` and its 5-second cache go. Keep `paused`,
+  read fresh at game end (one primary-key read per rated game): applying later
+  league penalties and any future v3 switch need it. Keep `RatingSystemV1` in
+  code for the rerate tool.
 
 ## Later, not part of this plan
 
@@ -259,6 +286,14 @@ rating it started with.
   rating has drifted since the game began. Weekly rating periods could be tried
   on past data with the rerate tool.
 - **Puzzle ratings** (`LexiconToPuzzleVariantKey`) are separate.
+- **Renaming the pool keys** (`NWL18` → `NWL`, `NSWL20` holding NSWL23, and
+  so on) is a separate step a week or so after the switch, not part of it.
+  Saved ratings are the only place the keys are stored, and since #2401 the
+  names live in one table in Go and one copy in the frontend. The order: deploy
+  code that reads the new name and falls back to the old one, but still writes
+  the old one; rename the keys in every profile, puzzle ratings included,
+  while ratings are paused; deploy code that writes the new names; later, drop
+  the fallback. The ClickHouse v1 history loader maps old names to new ones.
 - **Future versions:** a v3 is another rerate run with a new version number.
 
 ## Constraints for whoever picks this up

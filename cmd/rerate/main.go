@@ -7,17 +7,25 @@
 //	    ended since that file was written. Uses the same DB_* settings as
 //	    liwords-api.
 //
+//	rerate switch -from data.gob.gz [-dry-run] [-out after.gob.gz]
+//	    Switches the site to rating system 2 with everyone's ratings
+//	    replayed from the first game (docs/ratings_plan.md, step 5). Ratings
+//	    pause for a few minutes; games carry on. -dry-run pauses nothing and
+//	    writes nothing, and says how many profiles the switch would write.
+//	    Needs a database login that can write, except with -dry-run.
+//
 //	rerate replay -in data.gob.gz [-system 2] [-report report.txt]
 //	    Replays the games and writes a dry-run report comparing the result
 //	    with the saved ratings. -since/-until (YYYY-MM-DD) limit the games;
 //	    -games-tsv and -ratings-tsv write the games and the result for
 //	    checking against another implementation.
 //
-// Nothing here writes to the database.
+// Only switch writes to the database.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,7 +47,7 @@ func main() {
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr})
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: rerate extract|replay [flags]")
+		fmt.Fprintln(os.Stderr, "usage: rerate extract|replay|switch [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,6 +58,8 @@ func main() {
 		err = extract(ctx, os.Args[2:])
 	case "replay":
 		err = replay(os.Args[2:])
+	case "switch":
+		err = switchSystem(ctx, os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -75,16 +85,7 @@ func extract(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	cfg := &config.Config{}
-	cfg.Load(nil)
-	poolCfg, err := pgxpool.ParseConfig(cfg.DBConnUri)
-	if err != nil {
-		return err
-	}
-	poolCfg.MaxConns = 2
-	poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = "300000"
-	poolCfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	pool, err := openPool(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -96,6 +97,65 @@ func extract(ctx context.Context, args []string) error {
 	log.Info().Int("games", len(d.Games)).Int("users", len(d.Users)).Int("unfinished", len(d.Unfinished)).
 		Interface("skipped", d.Skipped).Msg("extracted")
 	return d.Save(*out)
+}
+
+// openPool connects with the same DB_* settings as liwords-api.
+func openPool(ctx context.Context, readOnly bool) (*pgxpool.Pool, error) {
+	cfg := &config.Config{}
+	cfg.Load(nil)
+	poolCfg, err := pgxpool.ParseConfig(cfg.DBConnUri)
+	if err != nil {
+		return nil, err
+	}
+	poolCfg.MaxConns = 2
+	poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = "300000"
+	if readOnly {
+		poolCfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+	return pgxpool.NewWithConfig(ctx, poolCfg)
+}
+
+func switchSystem(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("switch", flag.ExitOnError)
+	from := fs.String("from", "", "a recent file written by extract")
+	dryRun := fs.Bool("dry-run", false, "say what the switch would write, and change nothing")
+	out := fs.String("out", "", "write the caught-up data here (for loading v2 history later)")
+	settle := fs.Duration("settle", 10*time.Second, "wait after pausing and after switching")
+	fs.Parse(args)
+	if *from == "" {
+		return fmt.Errorf("-from is required")
+	}
+	prev, err := rerate.Load(*from)
+	if err != nil {
+		return err
+	}
+	// A dry run writes only a temporary table, which a read-only
+	// transaction doesn't allow, so it can't use one.
+	pool, err := openPool(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	res, err := rerate.Switch(ctx, pool, prev, rerate.SwitchOptions{DryRun: *dryRun, Settle: *settle,
+		Extract: rerate.ExtractOptions{BatchSize: 20000}})
+	if res != nil {
+		ev := log.Info().Bool("dry-run", *dryRun).Int64("profiles-written", res.Written).
+			Int64("profiles-cleared", res.Cleared).Int64("players-without-profile", res.NoProfile).
+			Int("games-rated-after-switch", res.GapRated)
+		if res.Replay != nil {
+			ev = ev.Int("games-replayed", res.Replay.Rated).Interface("skipped", res.Replay.Skipped)
+		}
+		if !res.SwitchedAt.IsZero() {
+			ev = ev.Str("switched-at", res.SwitchedAt.UTC().Format(time.RFC3339Nano))
+		}
+		ev.Msg("switch")
+		if *out != "" && res.Data != nil {
+			if serr := res.Data.Save(*out); serr != nil {
+				err = errors.Join(err, serr)
+			}
+		}
+	}
+	return err
 }
 
 func replay(args []string) error {

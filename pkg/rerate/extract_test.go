@@ -28,9 +28,9 @@ func setupDB(t *testing.T) (*pgxpool.Pool, context.Context) {
 		`INSERT INTO users (id, uuid, username, email, password, internal_bot) VALUES
 			(1, 'ua', 'alice', 'a@x', 'x', false), (2, 'ub', 'bob', 'b@x', 'x', false),
 			(3, 'uh', 'HastyBot', 'h@x', 'x', true)`,
-		`INSERT INTO profiles (user_id, ratings) VALUES
-			(1, '{"Data": {"NWL18.classic.regular": {"r": 1600, "rd": 80, "v": 0.06, "ts": 5}, "NWL18.puzzle.corres": {"r": 1400, "rd": 90, "v": 0.06, "ts": 5}}}'),
-			(2, '{"Data": null}')`,
+		`INSERT INTO profiles (user_id, first_name, ratings) VALUES
+			(1, '', '{"Data": {"NWL18.classic.regular": {"r": 1600, "rd": 80, "v": 0.06, "ts": 5}, "NWL18.puzzle.corres": {"r": 1400, "rd": 90, "v": 0.06, "ts": 5}}}'),
+			(2, '', '{"Data": null}')`,
 		`INSERT INTO user_actions (user_id, action_type, start_time, email_type) VALUES
 			(2, 4, '2024-01-01T00:00:00Z', 0), (2, 1, '2024-01-02T00:00:00Z', 0)`,
 	} {
