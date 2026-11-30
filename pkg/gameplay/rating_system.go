@@ -151,7 +151,7 @@ func (s RatingSystem) DisplayRating(u *entity.User, key entity.VariantKey) strin
 	}
 	r, ok := u.Profile.Ratings.Data[key]
 	if !ok {
-		r = *s.newRating(u.Profile.Ratings.Data, key, 0)
+		r = *s.newRating(u.Profile.Ratings.Data, key, time.Now().Unix())
 	}
 	q := "?"
 	if ok && s.Established(r) {
@@ -163,9 +163,9 @@ func (s RatingSystem) DisplayRating(u *entity.User, key entity.VariantKey) strin
 // newRating is the rating a player starts a pool with.
 //
 // With seeding on, it's their rating from another pool of the same variant
-// whose RD is at most SeedMaxRD: the same lexicon family if they have one,
-// then the lowest RD, then the most recently played. Its RD is at least
-// SeedMinRD. Pools that are mostly
+// whose RD, grown to now for the time since that pool's last game, is at most
+// SeedMaxRD: the same lexicon family if they have one, then the lowest RD,
+// then the most recently played. Its RD is at least SeedMinRD. Pools that are mostly
 // human-vs-human (correspondence, for example) are anchored by where newcomers
 // start, so starting a strong player at the initial rating drags the pool down.
 // Otherwise it's the initial rating.
@@ -188,7 +188,11 @@ func (s RatingSystem) newRating(others map[entity.VariantKey]entity.SingleRating
 	bestSameLex := false
 	for k, r := range others {
 		klex, kvariant, ok := splitKey(k)
-		if !ok || k == key || kvariant != variant || r.RatingDeviation > s.SeedMaxRD {
+		if !ok || k == key || kvariant != variant {
+			continue
+		}
+		r = s.Aged(r, now)
+		if r.RatingDeviation > s.SeedMaxRD {
 			continue
 		}
 		sameLex := klex == lex
@@ -208,6 +212,16 @@ func (s RatingSystem) newRating(others map[entity.VariantKey]entity.SingleRating
 	start.Rating = best.Rating
 	start.RatingDeviation = max(best.RatingDeviation, s.SeedMinRD)
 	return start
+}
+
+// Aged is a saved rating as of now: its RD grown for the time since its last
+// game. Ratings are saved only when a game ends, so the saved RD is as of
+// then. A rating with no timestamp isn't aged.
+func (s RatingSystem) Aged(r entity.SingleRating, now int64) entity.SingleRating {
+	if r.LastGameTimestamp > 0 {
+		r.RatingDeviation = s.Glicko.AgedRD(r.RatingDeviation, r.Volatility, now-r.LastGameTimestamp)
+	}
+	return r
 }
 
 // splitKey splits a rating key such as "NWL18.classic.regular" into its
