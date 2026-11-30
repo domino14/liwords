@@ -10,7 +10,8 @@ Ratings today are wrong in three ways:
 
 - **Bots float, and they drift.** Bots play 70–80% of rated games, and Glicko
   treats them as well-measured opponents (every bot sits at the RD floor, 60), so
-  their drift spreads into every human rating. A bot random-walks 50–130 points
+  their drift spreads into every human rating. A bot plays the same as it did
+  at launch, but its rating random-walks 50–130 points
   a week, and the same bot sits at very different levels in different rating
   pools. BeginnerBot reached 2255 in CSW ultrablitz.
 - **The curve is too steep.** The site predicts ten-to-one odds at 400 points
@@ -63,6 +64,12 @@ correspondence game), look at their other pools of the same variant with RD at
 most 300. Prefer the same lexicon family, then the lowest RD. Start them at that
 pool's rating, with RD max(250, that pool's RD). If no pool qualifies, start at
 1200 / 600.
+
+- A pool's RD here is its RD as of the new game, not the RD saved at its last
+  game: RD grows with time away (Glicko-2's step 6, which every game applies
+  before rating). An RD of 60 passes 300 after about two years idle, so a pool
+  abandoned long ago doesn't seed with false confidence. In the full replay
+  this moves 170 of 27,379 established ratings by more than 20 points.
 
 - Why: pools that are almost all human-vs-human (correspondence, rapid, blitz)
   are anchored by where newcomers start, not by the bots. Without seeding,
@@ -134,7 +141,15 @@ history keeps both.
   recorded as games end. The rerate tool replays every rated game and writes the
   v2 rows, with RD and volatility, once `rating_history` exists. Quickdata's
   ratings on games after the switch (v2 numbers) are a check on that replay.
-- **Bots get no v2 rows.** Their rating is fixed.
+- **Bots get no v2 rows.** Their rating is fixed. Their v1 rows show them
+  drifting until the switch. To draw a flat v2 line, write rows with the fixed
+  rating instead; decide when the loader is written.
+- **One graph, not two.** The profile graph draws v2 across the whole history,
+  as one line ending at the player's current rating, with a marker at the
+  switch (before it, v2 is the replay; after it, ratings given as games ended).
+  v1 is drawn faintly behind it for the years it covers. Stitching v1 before
+  the switch to v2 after it was rejected: most players would show a jump at
+  the switch, since the scales differ.
 - **Game records are never rewritten.** An old game keeps showing the v1 rating
   it was played at.
 
@@ -198,9 +213,8 @@ ClickHouse instead (above), so the switch doesn't wait for it.
   - **No recorded v1 ratings before about late October 2020** (roughly the
     first 20,000 games): quickdata has no `NewRatings` there. v1 history in
     ClickHouse starts then; v2 covers them.
-  - Bots got stronger over the years. The fixed ladder reflects today's bots,
-    so ratings from games against older versions are slightly off; recent
-    games outweigh them.
+  - Bots play at the same strength they did at launch, so one fixed rating
+    per bot holds for every game, old or new.
 
 ### 4. Dry run (done)
 
