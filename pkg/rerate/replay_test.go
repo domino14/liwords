@@ -154,6 +154,27 @@ func TestSaveLoad(t *testing.T) {
 	is.Equal(got, d)
 }
 
+// Loading a file puts games in today's rating pools: here, a pool named
+// after one edition of a family whose editions share one pool.
+func TestLoadRenamesPools(t *testing.T) {
+	is := is.New(t)
+	d := testData()
+	d.Keys = []entity.VariantKey{"NWL20.classic.regular", nwl, nwlCorres}
+	d.Games = []Game{
+		game(1, 1000, 0, alice, bob, pb.GameEndReason_STANDARD, 0, 450, 300),
+		game(2, 2000, 1, alice, bob, pb.GameEndReason_STANDARD, 0, 450, 300),
+		game(3, 3000, 2, alice, bob, pb.GameEndReason_STANDARD, 0, 450, 300),
+	}
+	path := filepath.Join(t.TempDir(), "d.gob.gz")
+	is.NoErr(d.Save(path))
+	got, err := Load(path)
+	is.NoErr(err)
+	is.Equal(got.Keys, []entity.VariantKey{nwl, nwlCorres})
+	is.Equal([]uint16{got.Games[0].Key, got.Games[1].Key, got.Games[2].Key}, []uint16{0, 0, 1})
+	res := Replay(gameplay.RatingSystemV2, got, ReplayOptions{})
+	is.Equal(res.Games[alice][nwl], 2)
+}
+
 // A game's result follows its scores unless it ended by a quit, and a league
 // penalty for cheating replaces the result and moves the game back to when
 // it really ended.

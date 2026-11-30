@@ -10,6 +10,9 @@ import (
 	"compress/gzip"
 	"encoding/gob"
 	"os"
+	"strings"
+
+	macondo "github.com/domino14/macondo/game"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -132,5 +135,26 @@ func Load(path string) (*Data, error) {
 	if err := gob.NewDecoder(zr).Decode(d); err != nil {
 		return nil, err
 	}
+	d.renamePools()
 	return d, nil
+}
+
+// renamePools maps each game's rating pool name through the current
+// entity.ToVariantKey, so games extracted before a lexicon joined a family's
+// pool are rated in that pool. A pool name maps to itself, so otherwise
+// nothing changes.
+func (d *Data) renamePools() {
+	old := d.Keys
+	d.Keys = nil
+	idx := map[entity.VariantKey]uint16{}
+	remap := make([]uint16, len(old))
+	for i, k := range old {
+		if parts := strings.Split(string(k), "."); len(parts) == 3 {
+			k = entity.ToVariantKey(parts[0], macondo.Variant(parts[1]), entity.TimeControl(parts[2]))
+		}
+		remap[i] = d.keyIndex(k, idx)
+	}
+	for i := range d.Games {
+		d.Games[i].Key = remap[d.Games[i].Key]
+	}
 }
