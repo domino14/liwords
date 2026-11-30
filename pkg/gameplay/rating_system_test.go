@@ -3,6 +3,7 @@ package gameplay
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/matryer/is"
@@ -69,7 +70,7 @@ func TestRateGameV2BotErrors(t *testing.T) {
 func TestNewRatingV2(t *testing.T) {
 	is := is.New(t)
 	sr := func(r, rd float64) entity.SingleRating {
-		return entity.SingleRating{Rating: r, RatingDeviation: rd, Volatility: 0.07, LastGameTimestamp: 1}
+		return entity.SingleRating{Rating: r, RatingDeviation: rd, Volatility: 0.07, LastGameTimestamp: 99}
 	}
 	corres := entity.VariantKey("NWL18.classic.corres")
 	for _, tc := range []struct {
@@ -97,6 +98,33 @@ func TestNewRatingV2(t *testing.T) {
 	// V1 never seeds.
 	got := RatingSystemV1.newRating(map[entity.VariantKey]entity.SingleRating{"NWL18.classic.regular": sr(1700, 60)}, corres, 99)
 	is.Equal(got.Rating, 1500.0)
+}
+
+// Seeding looks at a pool's RD as of now, grown for the time since its last
+// game, not the RD saved then.
+func TestNewRatingV2Aged(t *testing.T) {
+	is := is.New(t)
+	const year = 365 * 86400
+	now := int64(10 * year)
+	corres := entity.VariantKey("NWL18.classic.corres")
+	at := func(r, rd float64, ts int64) entity.SingleRating {
+		return entity.SingleRating{Rating: r, RatingDeviation: rd, Volatility: 0.07, LastGameTimestamp: ts}
+	}
+	// Untouched for over two years, an RD of 60 has grown past 300.
+	got := RatingSystemV2.newRating(map[entity.VariantKey]entity.SingleRating{
+		"NWL18.classic.regular": at(1800, 60, now-2*year-86400)}, corres, now)
+	is.Equal(got.Rating, 1200.0)
+	// After a year, an RD of 200 is about 290: it seeds, with that RD.
+	got = RatingSystemV2.newRating(map[entity.VariantKey]entity.SingleRating{
+		"NWL18.classic.regular": at(1800, 200, now-year)}, corres, now)
+	is.Equal(got.Rating, 1800.0)
+	is.Equal(math.Round(got.RatingDeviation), 290.0)
+	// The lower RD as of now wins, not the lower saved RD.
+	got = RatingSystemV2.newRating(map[entity.VariantKey]entity.SingleRating{
+		"NWL18.classic.regular": at(1800, 60, now-year),
+		"NWL18.classic.blitz":   at(1500, 100, now)}, corres, now)
+	is.Equal(got.Rating, 1500.0)
+	is.Equal(got.RatingDeviation, 250.0)
 }
 
 // V1 shows ratings as entity.RelevantRating did before the rating systems
