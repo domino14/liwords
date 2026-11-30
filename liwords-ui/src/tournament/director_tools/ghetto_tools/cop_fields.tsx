@@ -179,9 +179,9 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
             should carefully review the <strong>Place Prizes</strong> and{" "}
             <strong>Control Loss Activation Round</strong> settings to ensure
             they match your tournament structure. The activation round should be
-            the first round of hot pairings: the first round paired from the
-            results of the round just before it, rather than lagged from two
-            rounds back. It is usually the fourth-to-last round.
+            the first round of hot pairings: the pairings that matter most,
+            which in a live event are made right after the round before them
+            ends. It is usually the fourth-to-last round.
           </p>
           <p style={{ marginBottom: "16px" }}>
             <strong>Short events.</strong> COP's full set of checks isn't
@@ -228,7 +228,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
         label={
           <HelptipLabel
             labelText="Control Loss Activation Round"
-            help="The first round of hot pairings: the first round paired from the results of the round just before it, rather than lagged from two rounds back. From this round on, COP checks whether a player could win every remaining game and still lose the event for never having played the leader, and if so pairs them with the leader. Never set it to a lagged round: control loss needs current standings. The default is the fourth-to-last round, but no earlier than round 8 (round 13 of 16, round 8 of 10). A round past the last one turns control loss off, which is the default for 7 rounds or fewer."
+            help="The first round of hot pairings: the pairings that matter most, which in a live event are made right after the round before them ends. From this round on, COP checks whether a player could win every remaining game and still lose the event for never having played the leader, and if so pairs them with the leader. The default is the fourth-to-last round, but no earlier than round 8 (round 13 of 16, round 8 of 10). A round past the last one turns control loss off, which is the default for 7 rounds or fewer."
           />
         }
       >

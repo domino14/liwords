@@ -562,13 +562,12 @@ const HotRoundInput = (props: {
       />
       <Text size="xs" c="dimmed">
         Hot pairings are the ones that matter most. In a live event they're made
-        right after the round before them ends, from its results, rather than
-        lagged from two rounds back. From this round on, COP checks for a player
-        who could win every remaining game and still lose the event for never
-        having played the leader, and pairs them with the leader. That check
-        needs current standings, so don't lag these rounds. It's usually the
-        fourth-to-last round; the default is that, but no earlier than round{" "}
-        {copControlLossMinRounds}. Leave it blank for the default.
+        right after the round before them ends, from its results. From this
+        round on, COP checks for a player who could win every remaining game and
+        still lose the event for never having played the leader, and pairs them
+        with the leader. It's usually the fourth-to-last round; the default is
+        that, but no earlier than round {copControlLossMinRounds}. Leave it
+        blank for the default.
       </Text>
       {totalRounds < copControlLossMinRounds && (
         <Text size="xs" c="dimmed">
