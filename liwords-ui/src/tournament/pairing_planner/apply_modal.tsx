@@ -26,6 +26,11 @@ type Props = {
   rounds: number;
   // What pairs the rounds after them, to start with.
   then: PairingMethod;
+  // For COP: the first round of hot pairings, 1-based, which its control
+  // loss check starts at. Past the last round, control loss stays off.
+  hotRound: number;
+  // For COP: how many places win prizes; 0 if not given yet.
+  placePrizes: number;
   // For the Round Robin and the Team Round Robin: how many rounds in a row
   // each pair plays.
   perOpponent: number;
@@ -65,9 +70,26 @@ export const ApplyModal = (props: Props) => {
       : "";
 
   const rest = total > rounds;
+  const cop = then === PairingMethod.PAIRING_METHOD_COP;
+  const needsPlacePrizes = rest && cop && props.placePrizes < 1;
+  // Control loss runs from the hot round, or from the first COP round if
+  // the hot round comes before it. Never below round 2, so the 0-based
+  // activation round sent is never 0, which reads as unset.
+  const hotRound = Math.max(props.hotRound, rounds + 1, 2);
   const rows: Array<[string, string]> = [[roundsLabel(1, rounds), scheme.name]];
-  if (rest) {
-    rows.push([roundsLabel(rounds + 1, total), methodName(then)]);
+  if (rest && cop && hotRound <= total) {
+    if (hotRound > rounds + 1) {
+      rows.push([roundsLabel(rounds + 1, hotRound - 1), "COP"]);
+    }
+    rows.push([
+      roundsLabel(hotRound, total),
+      "COP, hot pairings (control loss on)",
+    ]);
+  } else if (rest) {
+    rows.push([
+      roundsLabel(rounds + 1, total),
+      cop ? "COP (control loss off)" : methodName(then),
+    ]);
   }
 
   const apply = async () => {
@@ -89,7 +111,11 @@ export const ApplyModal = (props: Props) => {
                 // The planner shows the Round Robin in seed order.
                 seedOrder: scheme.pairingMethod === PairingMethod.ROUND_ROBIN,
               })
-            : create(RoundControlSchema, { pairingMethod: then });
+            : create(RoundControlSchema, {
+                pairingMethod: then,
+                controlLossActivationRound: cop ? hotRound - 1 : 0,
+                placePrizes: cop ? props.placePrizes : 0,
+              });
         controls.push(rdCtrlFromSetting(setting, total, r));
       }
       setSaving(true);
@@ -145,9 +171,21 @@ export const ApplyModal = (props: Props) => {
           This replaces the division's round controls. Woogles pairs the
           pre-paired rounds right away from the players registered now, and
           pairs them again whenever players are added or removed before the
-          division starts. Methods use their default settings; change them in
-          Set round controls.
+          division starts. Other settings use their defaults; change them in Set
+          round controls.
         </Text>
+        {rest && cop && props.placePrizes > 0 && (
+          <Text size="sm">
+            COP pairs for {props.placePrizes}{" "}
+            {props.placePrizes === 1 ? "prize place" : "prize places"}.
+          </Text>
+        )}
+        {needsPlacePrizes && (
+          <Alert color="red">
+            Enter how many places win prizes on the planner page. COP needs it
+            to know who is still in contention.
+          </Alert>
+        )}
         {teamProblem && <Alert color="yellow">{teamProblem}</Alert>}
         {error && (
           <Alert color="red" title="Couldn't set the round controls">
@@ -161,7 +199,7 @@ export const ApplyModal = (props: Props) => {
           <Button
             onClick={apply}
             loading={saving}
-            disabled={!!teamProblem || rounds > total}
+            disabled={!!teamProblem || rounds > total || needsPlacePrizes}
           >
             Set round controls
           </Button>

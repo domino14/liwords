@@ -713,7 +713,11 @@ type RoundControl struct {
 	ControlLossThreshold  float64   `protobuf:"fixed64,15,opt,name=control_loss_threshold,json=controlLossThreshold,proto3" json:"control_loss_threshold,omitempty"`
 	DivisionSims          int32     `protobuf:"varint,16,opt,name=division_sims,json=divisionSims,proto3" json:"division_sims,omitempty"`
 	ControlLossSims       int32     `protobuf:"varint,17,opt,name=control_loss_sims,json=controlLossSims,proto3" json:"control_loss_sims,omitempty"`
-	// control_loss_activation_round is 0-indexed relative to the start of this COP round range.
+	// control_loss_activation_round is the 0-based round of the division (not
+	// of this COP round range) from which control loss runs: COP considers it
+	// once this many rounds are paired. It should be the first round of hot
+	// pairings, paired from the previous round's results rather than lagged.
+	// At or past the number of rounds, control loss never runs.
 	ControlLossActivationRound int32 `protobuf:"varint,18,opt,name=control_loss_activation_round,json=controlLossActivationRound,proto3" json:"control_loss_activation_round,omitempty"`
 	PlacePrizes                int32 `protobuf:"varint,19,opt,name=place_prizes,json=placePrizes,proto3" json:"place_prizes,omitempty"`
 	// reset_round is the Australian Draw repeat-reset point, a 0-based round
