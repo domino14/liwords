@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -110,15 +111,17 @@ func (rm *RegistrationManager) calculateAverageRating(ctx context.Context, userU
 	var stableRatings []float64
 	var unstableRatings []float64
 
-	// Ratings with an RD below the live rating system's established cutoff
-	// are stable and go into the average.
-	stableRD := gameplay.LiveRatingSystem(ctx).Glicko.EstablishedRatingDeviation
+	// Ratings with an RD below the live rating system's established cutoff,
+	// as of now, are stable and go into the average.
+	sys := gameplay.LiveRatingSystem(ctx)
+	stableRD := sys.Glicko.EstablishedRatingDeviation
+	now := time.Now().Unix()
 	for key, rating := range user.Profile.Ratings.Data {
 		// Puzzle ratings are a separate system on a different scale.
 		if parts := strings.Split(string(key), "."); len(parts) == 3 && parts[1] == entity.PuzzleVariant {
 			continue
 		}
-		if rating.RatingDeviation < stableRD {
+		if sys.Aged(rating, now).RatingDeviation < stableRD {
 			stableRatings = append(stableRatings, rating.Rating)
 		} else {
 			unstableRatings = append(unstableRatings, rating.Rating)

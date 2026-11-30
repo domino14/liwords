@@ -1326,7 +1326,7 @@ func (b *Bus) sendLobbyContext(ctx context.Context, userID, connID string) error
 			return err
 		}
 		// send ratings first.
-		ratingProto, err := u.GetProtoRatings()
+		ratingProto, err := gameplay.LiveRatingSystem(ctx).ProtoRatings(u)
 		if err != nil {
 			return err
 		}

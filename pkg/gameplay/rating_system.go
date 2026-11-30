@@ -14,6 +14,7 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/glicko"
+	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 // RatingSystem is the set of rules that rates finished games. See
@@ -140,7 +141,7 @@ func (s RatingSystem) Established(r entity.SingleRating) bool {
 }
 
 // DisplayRating is the rating shown for a user in a rating pool, with a "?"
-// if it isn't established. A bot with a fixed rating shows that rating. A user
+// if it isn't established, judged by its RD as of now. A bot with a fixed rating shows that rating. A user
 // with no rating in the pool shows the rating they would start it at.
 func (s RatingSystem) DisplayRating(u *entity.User, key entity.VariantKey) string {
 	if r, ok := s.FixedBotRatings[u.Username]; ok && u.IsBot {
@@ -154,15 +155,15 @@ func (s RatingSystem) DisplayRating(u *entity.User, key entity.VariantKey) strin
 		r = *s.newRating(u.Profile.Ratings.Data, key, time.Now().Unix())
 	}
 	q := "?"
-	if ok && s.Established(r) {
+	if ok && s.Established(s.Aged(r, time.Now().Unix())) {
 		q = ""
 	}
 	return strconv.Itoa(int(math.Round(r.Rating))) + q
 }
 
-// CurrentRating is the rating a user plays a pool at: their saved rating, a
-// bot's fixed rating, or, with none saved, the rating they would start the
-// pool with. Seek rating checks use it.
+// CurrentRating is the rating a user plays a pool at: their saved rating with
+// its RD aged to now, a bot's fixed rating, or, with none saved, the rating
+// they would start the pool with. Seek rating checks use it.
 func (s RatingSystem) CurrentRating(u *entity.User, key entity.VariantKey) (*entity.SingleRating, error) {
 	if r, ok := s.FixedBotRatings[u.Username]; ok && u.IsBot {
 		return &entity.SingleRating{Rating: r, Volatility: s.Glicko.InitialVolatility}, nil
@@ -170,10 +171,33 @@ func (s RatingSystem) CurrentRating(u *entity.User, key entity.VariantKey) (*ent
 	if u.Profile == nil {
 		return nil, errors.New("anonymous user has no rating")
 	}
+	now := time.Now().Unix()
 	if r, ok := u.Profile.Ratings.Data[key]; ok {
+		r = s.Aged(r, now)
 		return &r, nil
 	}
-	return s.newRating(u.Profile.Ratings.Data, key, 0), nil
+	return s.newRating(u.Profile.Ratings.Data, key, now), nil
+}
+
+// ProtoRatings is a user's saved ratings for the front end, with each game
+// rating's RD aged to now. Puzzle ratings are sent as saved: they're on V1's
+// scale whatever the live system is.
+func (s RatingSystem) ProtoRatings(u *entity.User) (map[string]*pb.ProfileUpdate_Rating, error) {
+	if u.Profile == nil {
+		return nil, errors.New("anonymous user has no rating")
+	}
+	if u.Profile.Ratings.Data == nil {
+		return nil, nil
+	}
+	now := time.Now().Unix()
+	ratings := make(map[string]*pb.ProfileUpdate_Rating, len(u.Profile.Ratings.Data))
+	for k, v := range u.Profile.Ratings.Data {
+		if _, variant, ok := splitKey(k); !ok || variant != entity.PuzzleVariant {
+			v = s.Aged(v, now)
+		}
+		ratings[string(k)] = &pb.ProfileUpdate_Rating{Rating: v.Rating, Deviation: v.RatingDeviation}
+	}
+	return ratings, nil
 }
 
 // newRating is the rating a player starts a pool with.
