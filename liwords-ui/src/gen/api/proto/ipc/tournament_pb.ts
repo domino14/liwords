@@ -361,7 +361,11 @@ export type RoundControl = Message<"ipc.RoundControl"> & {
   controlLossSims: number;
 
   /**
-   * control_loss_activation_round is 0-indexed relative to the start of this COP round range.
+   * control_loss_activation_round is the 0-based round of the division (not
+   * of this COP round range) from which control loss runs: COP considers it
+   * once this many rounds are paired. It should be the first round of hot
+   * pairings, paired from the previous round's results rather than lagged.
+   * At or past the number of rounds, control loss never runs.
    *
    * @generated from field: int32 control_loss_activation_round = 18;
    */

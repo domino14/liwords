@@ -144,7 +144,11 @@ message RoundControl {
   double control_loss_threshold = 15;
   int32 division_sims = 16;
   int32 control_loss_sims = 17;
-  // control_loss_activation_round is 0-indexed relative to the start of this COP round range.
+  // control_loss_activation_round is the 0-based round of the division (not
+  // of this COP round range) from which control loss runs: COP considers it
+  // once this many rounds are paired. It should be the first round of hot
+  // pairings, paired from the previous round's results rather than lagged.
+  // At or past the number of rounds, control loss never runs.
   int32 control_loss_activation_round = 18;
   int32 place_prizes = 19;
 

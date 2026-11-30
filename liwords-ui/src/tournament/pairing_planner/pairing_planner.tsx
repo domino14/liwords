@@ -34,6 +34,10 @@ import { useTournamentStoreContext } from "../../store/store";
 import { useClient } from "../../utils/hooks/connect";
 import classes from "./pairing_planner.module.css";
 import { ApplyModal } from "./apply_modal";
+import {
+  copControlLossMinRounds,
+  defaultHotRound,
+} from "../director_tools/ghetto_tools/cop_fields";
 
 // The pairing planner previews how each pre-paired scheme would pair the
 // first rounds of a division, and suggests one for what the director wants.
@@ -143,6 +147,15 @@ export const PairingPlanner = (props: Props) => {
   // paired by the Team Round Robin or by hand.
   const [then, setThen] = useState(PairingMethod.PAIRING_METHOD_COP);
   const thenFor = anyTeams ? PairingMethod.MANUAL : then;
+  // The first round of hot pairings, which COP's control loss check starts
+  // at; blank for the default, which follows the rounds in the division.
+  const [hotRound, setHotRound] = useState<number | "">("");
+  useEffect(() => {
+    setHotRound("");
+  }, [division]);
+  const hotRoundFor = hotRound === "" ? defaultHotRound(totalRounds) : hotRound;
+  const copRest =
+    thenFor === PairingMethod.PAIRING_METHOD_COP && totalRounds > rounds;
 
   // Memoized, so the debounced value (and the request) only changes when an
   // input does.
@@ -366,6 +379,15 @@ export const PairingPlanner = (props: Props) => {
                 w={260}
               />
             )}
+            {intent !== PlannerIntent.PLANNER_WHOLE_EVENT && copRest && (
+              <HotRoundInput
+                value={hotRound}
+                onChange={setHotRound}
+                hotRound={hotRoundFor}
+                firstCOPRound={rounds + 1}
+                totalRounds={totalRounds}
+              />
+            )}
             {intent === PlannerIntent.PLANNER_TWO_TEAMS && !anyTeams && (
               <Alert color="yellow" title="No teams yet">
                 Give each player a team in the director tools (Players → Edit
@@ -492,6 +514,7 @@ export const PairingPlanner = (props: Props) => {
           rounds={request.rounds}
           perOpponent={request.perOpponent}
           then={thenFor}
+          hotRound={hotRoundFor}
           numRounds={numRounds}
           total={totalRounds}
           hasTeams={anyTeams}
@@ -503,6 +526,60 @@ export const PairingPlanner = (props: Props) => {
         />
       )}
     </Container>
+  );
+};
+
+// Asks for the first round of hot pairings: the pairings that matter most,
+// made right after the round before them ends, from its results, rather than
+// lagged from two rounds back. COP's control loss check starts there.
+const HotRoundInput = (props: {
+  value: number | "";
+  onChange: (v: number | "") => void;
+  // The round it comes to, with the default filled in.
+  hotRound: number;
+  firstCOPRound: number;
+  totalRounds: number;
+}) => {
+  const { hotRound, firstCOPRound, totalRounds } = props;
+  const off = hotRound > totalRounds;
+  const from = Math.max(hotRound, firstCOPRound);
+  const description = off
+    ? "None: control loss stays off"
+    : from === totalRounds
+      ? `Round ${totalRounds} only`
+      : `Rounds ${from}–${totalRounds}`;
+  return (
+    <Stack gap={4}>
+      <NumberInput
+        label="Hot pairings start in round"
+        description={description}
+        placeholder={off ? "None" : `${hotRound}`}
+        min={1}
+        max={50}
+        value={props.value}
+        onChange={(v) => props.onChange(typeof v === "number" ? v : "")}
+        w={260}
+      />
+      <Text size="xs" c="dimmed">
+        Hot pairings are the ones that matter most. In a live event they're made
+        right after the round before them ends, from its results, rather than
+        lagged from two rounds back. From this round on, COP checks for a player
+        who could win every remaining game and still lose the event for never
+        having played the leader, and pairs them with the leader. That check
+        needs current standings, so don't lag these rounds. It's usually the
+        fourth-to-last round; the default is that, but no earlier than round{" "}
+        {copControlLossMinRounds}. Leave it blank for the default.
+      </Text>
+      {totalRounds < copControlLossMinRounds && (
+        <Text size="xs" c="dimmed">
+          COP's full set of checks isn't recommended for a short event, such as
+          a one-day one. With fewer than {copControlLossMinRounds} rounds there
+          is too little left for control loss to act on, so it's off unless you
+          pick a round. COP still finds the prize contenders, keeps them playing
+          each other, and pairs the final round as King of the Hill.
+        </Text>
+      )}
+    </Stack>
   );
 };
 

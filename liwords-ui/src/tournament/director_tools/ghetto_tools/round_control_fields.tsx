@@ -697,7 +697,7 @@ export const rdCtrlFromSetting = (
         rdSetting.hopefulnessThresholds &&
         rdSetting.hopefulnessThresholds.length > 0
           ? rdSetting.hopefulnessThresholds
-          : copDefaults?.hopefulnessThresholds || [0.1, 0.1];
+          : copDefaults?.hopefulnessThresholds || [0.02];
 
       rdCtrl.placePrizes =
         rdSetting.placePrizes || copDefaults?.placePrizes || 4;

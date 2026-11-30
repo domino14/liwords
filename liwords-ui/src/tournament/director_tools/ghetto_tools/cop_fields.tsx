@@ -24,13 +24,31 @@ export type SingleRdCtrlFieldsProps = {
   players?: TournamentPerson[];
 };
 
+// The first round of hot pairings, 1-based: the first round paired from the
+// round just before it, as in a live event, rather than lagged from two
+// rounds back. COP's control loss check needs current standings, so it runs
+// from here on. It is usually the fourth-to-last round, but never before
+// round 8: with fewer rounds there is too little event left for the leader's
+// control to mean much, so a division of 7 rounds or fewer gets a round past
+// its last one, which leaves control loss off.
+export const defaultHotRound = (totalRounds: number) =>
+  Math.max(totalRounds - 3, 8);
+
+// Below this many rounds, such as a one-day event, control loss is off by
+// default (see defaultHotRound).
+export const copControlLossMinRounds = 8;
+
 // Get default COP values
 export const getCOPDefaults = (totalRounds: number) => {
   return {
     gibsonSpreads: [250, 200],
-    hopefulnessThresholds: [0.1, 0.1, 0.05, 0.02, 0.01],
+    // COP's own default: a player who reaches a place in at least 2% of the
+    // simulations is a contender for it.
+    hopefulnessThresholds: [0.02],
     placePrizes: 4,
-    controlLossActivationRound: Math.max(totalRounds - 3, 1) - 1, // 0-indexed for backend (for 16-rd tournament: 16-3 = 13 (display), -1 = 12 (backend))
+    // 0-based for the backend: control loss runs once this many rounds are
+    // paired, i.e. from the 1-based round defaultHotRound on.
+    controlLossActivationRound: defaultHotRound(totalRounds) - 1,
     divisionSims: 100000,
     controlLossSims: 10000,
     controlLossThreshold: 0.4,
@@ -85,7 +103,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
   const displayHopefulnessThresholds =
     setting.hopefulnessThresholds && setting.hopefulnessThresholds.length > 0
       ? setting.hopefulnessThresholds.join(", ")
-      : defaults?.hopefulnessThresholds.join(", ") || "0.1, 0.1";
+      : defaults?.hopefulnessThresholds.join(", ") || "0.02";
 
   return (
     <div
@@ -160,7 +178,20 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
             The default values are generally good for most tournaments, but you
             should carefully review the <strong>Place Prizes</strong> and{" "}
             <strong>Control Loss Activation Round</strong> settings to ensure
-            they match your tournament structure.
+            they match your tournament structure. The activation round should be
+            the first round of hot pairings: the first round paired from the
+            results of the round just before it, rather than lagged from two
+            rounds back. It is usually the fourth-to-last round.
+          </p>
+          <p style={{ marginBottom: "16px" }}>
+            <strong>Short events.</strong> COP's full set of checks isn't
+            recommended for a one-day event. Control loss needs current
+            standings and several rounds left to act on, so it is off by default
+            in a division of fewer than {copControlLossMinRounds} rounds, and
+            starts at round 8 in a division of 8 to 11 rounds. COP still works
+            out the prize contenders, keeps them playing each other, separates
+            Gibsonized players, and pairs the final round as King of the Hill
+            among the contenders.
           </p>
           <p>
             To read more, take a look at{" "}
@@ -197,7 +228,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
         label={
           <HelptipLabel
             labelText="Control Loss Activation Round"
-            help="Round at which control loss simulation activates (displayed as 1-indexed, sent as 0-indexed to backend). Typically set to total_rounds - 3 for the last 4 rounds (e.g., round 13 for a 16-round tournament)."
+            help="The first round of hot pairings: the first round paired from the results of the round just before it, rather than lagged from two rounds back. From this round on, COP checks whether a player could win every remaining game and still lose the event for never having played the leader, and if so pairs them with the leader. Never set it to a lagged round: control loss needs current standings. The default is the fourth-to-last round, but no earlier than round 8 (round 13 of 16, round 8 of 10). A round past the last one turns control loss off, which is the default for 7 rounds or fewer."
           />
         }
       >
@@ -256,7 +287,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
         label={
           <HelptipLabel
             labelText="Hopefulness Thresholds"
-            help="Comma-separated decimal values (ordered from last round to first). If fewer values are provided than rounds, the last value will be repeated. Example: 0.1, 0.1"
+            help="The smallest share of the simulations in which a player must finish in a place, or better, to be paired as a contender for it. COP's default is 0.02 (2%). Raising it narrows the contenders, keeping pairings tighter at the cost of more repeats. You can give one value per round as a comma-separated list, ordered from last round to first; the last value is reused for every earlier round."
           />
         }
       >
@@ -271,7 +302,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
               handleFieldChange("hopefulnessThresholds", values);
             }
           }}
-          placeholder="0.1, 0.1, 0.05, 0.02, 0.01"
+          placeholder="0.02"
         />
       </Form.Item>
 

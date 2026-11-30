@@ -19,6 +19,7 @@ import {
   rdCtrlFromSetting,
   settingFromRdCtrl,
 } from "./round_control_fields";
+import { defaultHotRound } from "./cop_fields";
 
 const setting = (fields: {
   pairingMethod?: PairingMethod;
@@ -384,5 +385,50 @@ describe("assigned teams", () => {
       "B",
       "C",
     ]);
+  });
+});
+
+describe("COP defaults", () => {
+  const cop = (totalRounds: number, round: number) =>
+    rdCtrlFromSetting(
+      setting({ pairingMethod: PairingMethod.PAIRING_METHOD_COP }),
+      totalRounds,
+      round,
+    );
+
+  it("use COP's own hopefulness threshold", () => {
+    expect(cop(16, 10).hopefulnessThresholds).toEqual([0.02]);
+  });
+
+  it("start hot pairings at the fourth-to-last round, but not before round 8", () => {
+    expect(defaultHotRound(16)).toBe(13);
+    expect(defaultHotRound(24)).toBe(21);
+    expect(defaultHotRound(11)).toBe(8);
+    expect(defaultHotRound(10)).toBe(8);
+    expect(defaultHotRound(8)).toBe(8);
+  });
+
+  it("send the hot round 0-based as the control loss activation round", () => {
+    expect(cop(16, 10).controlLossActivationRound).toBe(12);
+    expect(cop(10, 5).controlLossActivationRound).toBe(7);
+  });
+
+  it("leave control loss off in a division of fewer than 8 rounds", () => {
+    // COP runs control loss once this many rounds are paired, which a
+    // 4- or 7-round division never reaches.
+    expect(cop(4, 3).controlLossActivationRound).toBe(7);
+    expect(cop(7, 3).controlLossActivationRound).toBeGreaterThanOrEqual(7);
+  });
+
+  it("keep a chosen activation round", () => {
+    const rc = rdCtrlFromSetting(
+      create(RoundControlSchema, {
+        pairingMethod: PairingMethod.PAIRING_METHOD_COP,
+        controlLossActivationRound: 4,
+      }),
+      7,
+      3,
+    );
+    expect(rc.controlLossActivationRound).toBe(4);
   });
 });
