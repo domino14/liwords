@@ -567,12 +567,12 @@ func (b *Bus) acceptSeek(ctx context.Context, requestID, userID, connID string) 
 			return err
 		}
 
-		accRating, err := accUser.GetRating(ratingKey)
+		accRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(accUser, ratingKey)
 		if err != nil {
 			return err
 		}
 
-		reqRating, err := reqUser.GetRating(ratingKey)
+		reqRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(reqUser, ratingKey)
 		if err != nil {
 			return err
 		}
@@ -596,7 +596,7 @@ func (b *Bus) acceptSeek(ctx context.Context, requestID, userID, connID string) 
 			return err
 		}
 
-		accRating, err := accUser.GetRating(ratingKey)
+		accRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(accUser, ratingKey)
 		if err != nil {
 			return err
 		}
@@ -951,12 +951,12 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 			return false
 		}
 
-		seekerRating, err := seeker.GetRating(ratingKey)
+		seekerRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(seeker, ratingKey)
 		if err != nil {
 			return false
 		}
 
-		receiverRating, err := receiver.GetRating(ratingKey)
+		receiverRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(receiver, ratingKey)
 		if err != nil {
 			return false
 		}
@@ -976,7 +976,7 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 		if err != nil {
 			return false
 		}
-		rating, err := receiver.GetRating(ratingKey)
+		rating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(receiver, ratingKey)
 		if err != nil || !gameplay.LiveRatingSystem(ctx).Established(*rating) {
 			return false
 		}

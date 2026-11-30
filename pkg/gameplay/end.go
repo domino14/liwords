@@ -332,7 +332,7 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 
 func sendProfileUpdate(ctx context.Context, g *entity.Game, users []*entity.User) {
 	for _, u := range users {
-		ratingProto, err := u.GetProtoRatings()
+		ratingProto, err := LiveRatingSystem(ctx).ProtoRatings(u)
 		if err != nil {
 			continue
 		}

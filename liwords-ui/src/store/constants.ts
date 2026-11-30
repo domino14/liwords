@@ -93,7 +93,9 @@ export const timeCtrlToDisplayName = (
   }
   return ["Regular", "regular", "blue"];
 };
-export const StartingRating = "1500";
+// A new player's game rating (rating system 2). Puzzle ratings still start
+// at 1500.
+export const StartingRating = "1200";
 // see ToVariantKey and related functions in ratings.go
 export const ratingKey = (
   secs: number,

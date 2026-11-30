@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/league"
@@ -88,9 +91,10 @@ type CategorizedPlayer struct {
 
 // calculateAverageRating calculates the average Woogles rating for a user
 // following these rules:
-// 1. Use average of all ratings where RD < 90 (stable ratings)
-// 2. If no stable ratings but has unstable ratings, use average of unstable ratings
-// 3. If no rated games at all, return 0 (not 1500)
+//  1. Use average of all game ratings (not puzzle ratings) with an RD below the
+//     live rating system's established cutoff (stable ratings)
+//  2. If no stable ratings but has unstable ratings, use average of unstable ratings
+//  3. If no rated games at all, return 0 (not 1500)
 func (rm *RegistrationManager) calculateAverageRating(ctx context.Context, userUUID string) (int32, error) {
 	// Get user with ratings
 	user, err := rm.allStores.UserStore.GetByUUID(ctx, userUUID)
@@ -107,11 +111,17 @@ func (rm *RegistrationManager) calculateAverageRating(ctx context.Context, userU
 	var stableRatings []float64
 	var unstableRatings []float64
 
-	// Ratings with an RD below the live rating system's established cutoff
-	// are stable and go into the average.
-	stableRD := gameplay.LiveRatingSystem(ctx).Glicko.EstablishedRatingDeviation
-	for _, rating := range user.Profile.Ratings.Data {
-		if rating.RatingDeviation < stableRD {
+	// Ratings with an RD below the live rating system's established cutoff,
+	// as of now, are stable and go into the average.
+	sys := gameplay.LiveRatingSystem(ctx)
+	stableRD := sys.Glicko.EstablishedRatingDeviation
+	now := time.Now().Unix()
+	for key, rating := range user.Profile.Ratings.Data {
+		// Puzzle ratings are a separate system on a different scale.
+		if parts := strings.Split(string(key), "."); len(parts) == 3 && parts[1] == entity.PuzzleVariant {
+			continue
+		}
+		if sys.Aged(rating, now).RatingDeviation < stableRD {
 			stableRatings = append(stableRatings, rating.Rating)
 		} else {
 			unstableRatings = append(unstableRatings, rating.Rating)

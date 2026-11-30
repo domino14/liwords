@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/matryer/is"
 
@@ -210,6 +211,69 @@ func TestLiveRatingSystemReads(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(s.Version, 1)
 	is.Equal(f.reads, 2)
+}
+
+// A saved RD is as of the pool's last game. What's shown, checked and sent to
+// the front end is the RD as of now: grown with time away.
+func TestRatingsAgedToNow(t *testing.T) {
+	is := is.New(t)
+	sys := RatingSystemV2
+	csw := entity.VariantKey("CSW21.classic.regular")
+	puzzle := entity.VariantKey("CSW21.puzzle.corres")
+	twoYearsAgo := time.Now().Unix() - 2*365*86400
+	u := human("a", map[entity.VariantKey]entity.SingleRating{
+		csw:    {Rating: 1700, RatingDeviation: 60, Volatility: 0.06, LastGameTimestamp: twoYearsAgo},
+		puzzle: {Rating: 1600, RatingDeviation: 60, Volatility: 0.06, LastGameTimestamp: twoYearsAgo},
+	})
+	// RD 60 two years ago is about 262 now: no longer established.
+	is.Equal(sys.DisplayRating(u, csw), "1700?")
+	r, err := sys.CurrentRating(u, csw)
+	is.NoErr(err)
+	is.Equal(math.Round(r.RatingDeviation), 262.0)
+	is.True(!sys.Established(*r))
+	// It still seeds another pool (under RD 300), with its RD as of now.
+	r, err = sys.CurrentRating(u, "CSW21.classic.corres")
+	is.NoErr(err)
+	is.Equal(r.Rating, 1700.0)
+	is.Equal(math.Round(r.RatingDeviation), 262.0)
+	p, err := sys.ProtoRatings(u)
+	is.NoErr(err)
+	is.Equal(math.Round(p[string(csw)].Deviation), 262.0)
+	is.Equal(p[string(csw)].Rating, 1700.0)
+	is.Equal(p[string(puzzle)].Deviation, 60.0) // puzzle ratings as saved
+	// Played today, it's as saved.
+	u.Profile.Ratings.Data[csw] = entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06, LastGameTimestamp: time.Now().Unix()}
+	is.Equal(sys.DisplayRating(u, csw), "1700")
+}
+
+// Seek rating checks play a user at their saved rating, a bot at its fixed
+// rating, and an unrated user at the rating they would start with.
+func TestCurrentRating(t *testing.T) {
+	is := is.New(t)
+	sys := RatingSystemV2
+	csw := entity.VariantKey("CSW21.classic.regular")
+	corres := entity.VariantKey("CSW21.classic.corres")
+	u := &entity.User{Username: "p", Profile: &entity.Profile{Ratings: entity.Ratings{Data: map[entity.VariantKey]entity.SingleRating{
+		csw: {Rating: 1700, RatingDeviation: 100, Volatility: 0.06}}}}}
+	r, err := sys.CurrentRating(u, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1700.0)
+	r, err = sys.CurrentRating(u, corres)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1700.0) // seeded
+	is.Equal(r.RatingDeviation, sys.SeedMinRD)
+	r, err = sys.CurrentRating(&entity.User{Username: "n", Profile: &entity.Profile{}}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1200.0)
+	r, err = sys.CurrentRating(&entity.User{Username: "BetterBot", IsBot: true}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1400.0)
+	// Under v1, an unrated user is at 1500, as before.
+	r, err = RatingSystemV1.CurrentRating(&entity.User{Username: "n", Profile: &entity.Profile{}}, csw)
+	is.NoErr(err)
+	is.Equal(r.Rating, 1500.0)
+	_, err = sys.CurrentRating(&entity.User{Username: "anon"}, csw)
+	is.True(err != nil)
 }
 
 func TestRatingSpread(t *testing.T) {

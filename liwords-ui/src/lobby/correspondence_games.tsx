@@ -25,6 +25,7 @@ import {
   GameInfoResponse,
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { useClient } from "../utils/hooks/connect";
+import { StartingRating } from "../store/constants";
 import { onTurnCountdowns } from "../utils/time_bank_calculator";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 
@@ -145,8 +146,8 @@ export const CorrespondenceGames = (props: Props) => {
       );
       const gameData: CorrespondenceGameTableData[] = userGames.map(
         (ag: ActiveGame) => {
-          const player1rating = ag.players[0]?.rating || "1500?";
-          const player2rating = ag.players[1]?.rating || "1500?";
+          const player1rating = ag.players[0]?.rating || `${StartingRating}?`;
+          const player2rating = ag.players[1]?.rating || `${StartingRating}?`;
 
           // Check if it's user's turn by comparing playerOnTurn with player UUID
           let onTurn = false;

@@ -1,7 +1,6 @@
 package entity
 
 import (
-	"errors"
 	"sync"
 	"time"
 
@@ -90,41 +89,6 @@ type Profile struct {
 	// which most users of a profile never read. See the user store's
 	// GetProfileStats and GetProfileVariantStats.
 	AvatarUrl string
-}
-
-// GetRating gets a full Glicko-225 rating for this user, based on the
-// passed-in rating key.
-func (u *User) GetRating(ratingKey VariantKey) (*SingleRating, error) {
-	if u.Profile == nil {
-		return nil, errors.New("anonymous user has no rating")
-	}
-	defaultRating := NewDefaultRating(false)
-	if u.Profile.Ratings.Data == nil {
-		return defaultRating, nil
-	}
-	ratdict, ok := u.Profile.Ratings.Data[ratingKey]
-	if !ok {
-		// Ratings dictionary exists, but user has no rating for this variant.
-		return defaultRating, nil
-	}
-	return &ratdict, nil
-}
-
-func (u *User) GetProtoRatings() (map[string]*pb.ProfileUpdate_Rating, error) {
-	if u.Profile == nil {
-		return nil, errors.New("anonymous user has no rating")
-	}
-	if u.Profile.Ratings.Data == nil {
-		return nil, nil
-	}
-	ratings := make(map[string]*pb.ProfileUpdate_Rating)
-	for k, v := range u.Profile.Ratings.Data {
-		ratings[string(k)] = &pb.ProfileUpdate_Rating{
-			Rating:    float64(v.Rating),
-			Deviation: float64(v.RatingDeviation),
-		}
-	}
-	return ratings, nil
 }
 
 // RealName returns a user's real name, or an empty string if anonymous.
