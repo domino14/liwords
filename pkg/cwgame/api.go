@@ -1,6 +1,7 @@
 package cwgame
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -873,6 +874,33 @@ func ToCGP(cfg *wglconfig.Config, gdoc *ipc.GameDocument) (string, error) {
 	return ss.String(), nil
 }
 
+// clientEventRackTiles returns the rack tiles a move would use, played from
+// the board as it stands.
+func clientEventRackTiles(cfg *wglconfig.Config, gdoc *ipc.GameDocument, evt *ipc.ClientGameplayEvent) (tilemapping.MachineWord, error) {
+	if evt.Type != ipc.ClientGameplayEvent_TILE_PLACEMENT && evt.Type != ipc.ClientGameplayEvent_EXCHANGE {
+		return nil, nil
+	}
+	mw := tilemapping.FromByteArr(evt.MachineLetters)
+	if len(evt.Tiles) > 0 {
+		dist, err := tilemapping.GetDistribution(cfg, gdoc.LetterDistribution)
+		if err != nil {
+			return nil, err
+		}
+		if mw, err = tilemapping.ToMachineLetters(evt.Tiles, dist.TileMapping()); err != nil {
+			return nil, err
+		}
+	}
+	if evt.Type == ipc.ClientGameplayEvent_EXCHANGE {
+		return mw, nil
+	}
+	row, col, dir := fromBoardGameCoords(evt.PositionCoords)
+	rack, err := InferRackForPlay(gdoc, row, col, dir, mw)
+	if err != nil {
+		return nil, err
+	}
+	return tilemapping.FromByteArr(rack), nil
+}
+
 func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent, gdoc *ipc.GameDocument) (*ipc.GameEvent, error) {
 	playerid := gdoc.PlayerOnTurn
 	rackmw := tilemapping.FromByteArr(gdoc.Racks[playerid])
@@ -906,10 +934,11 @@ func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent,
 		inferredMW := tilemapping.FromByteArr(inferredRack)
 
 		// Determine if we need to use rack inference
-		var rackToUse []byte
+		var rackToUse, knownRack []byte
 		needsInference := len(gdoc.Racks[playerid]) == 0
 
 		if gdoc.Type == ipc.GameType_ANNOTATED {
+			knownRack = bytes.Clone(gdoc.Racks[playerid])
 			rackToUse, err = revealTiles(cfg, gdoc, int(playerid), inferredMW)
 			if err != nil {
 				return nil, enhanceBagError(cfg, gdoc, err)
@@ -935,21 +964,27 @@ func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent,
 		}
 
 		return &ipc.GameEvent{
-			Row:         int32(row),
-			Column:      int32(col),
-			Direction:   dir,
-			Type:        ipc.GameEvent_TILE_PLACEMENT_MOVE,
-			Rack:        rackToUse,
-			PlayedTiles: tilemapping.MachineWord(mw).ToByteArr(),
-			Position:    evt.PositionCoords,
-			PlayerIndex: gdoc.PlayerOnTurn,
+			Row:                 int32(row),
+			Column:              int32(col),
+			Direction:           dir,
+			Type:                ipc.GameEvent_TILE_PLACEMENT_MOVE,
+			Rack:                rackToUse,
+			RackKnownBeforeMove: knownRack,
+			PlayedTiles:         tilemapping.MachineWord(mw).ToByteArr(),
+			Position:            evt.PositionCoords,
+			PlayerIndex:         gdoc.PlayerOnTurn,
 		}, nil
 
 	case ipc.ClientGameplayEvent_PASS:
+		var knownRack []byte
+		if gdoc.Type == ipc.GameType_ANNOTATED {
+			knownRack = bytes.Clone(gdoc.Racks[playerid]) // a pass shows nothing
+		}
 		return &ipc.GameEvent{
-			Type:        ipc.GameEvent_PASS,
-			Rack:        gdoc.Racks[playerid],
-			PlayerIndex: gdoc.PlayerOnTurn,
+			Type:                ipc.GameEvent_PASS,
+			Rack:                gdoc.Racks[playerid],
+			RackKnownBeforeMove: knownRack,
+			PlayerIndex:         gdoc.PlayerOnTurn,
 		}, nil
 	case ipc.ClientGameplayEvent_EXCHANGE:
 		var mw []tilemapping.MachineLetter
@@ -962,7 +997,9 @@ func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent,
 		} else {
 			mw = tilemapping.FromByteArr(evt.MachineLetters)
 		}
+		var knownRack []byte
 		if gdoc.Type == ipc.GameType_ANNOTATED {
+			knownRack = bytes.Clone(gdoc.Racks[playerid])
 			if _, err = revealTiles(cfg, gdoc, int(playerid), mw); err != nil {
 				return nil, enhanceBagError(cfg, gdoc, err)
 			}
@@ -971,10 +1008,11 @@ func clientEventToGameEvent(cfg *wglconfig.Config, evt *ipc.ClientGameplayEvent,
 			return nil, enhanceRackError(cfg, gdoc, err)
 		}
 		return &ipc.GameEvent{
-			Type:        ipc.GameEvent_EXCHANGE,
-			Rack:        gdoc.Racks[playerid],
-			Exchanged:   tilemapping.MachineWord(mw).ToByteArr(),
-			PlayerIndex: gdoc.PlayerOnTurn,
+			Type:                ipc.GameEvent_EXCHANGE,
+			Rack:                gdoc.Racks[playerid],
+			RackKnownBeforeMove: knownRack,
+			Exchanged:           tilemapping.MachineWord(mw).ToByteArr(),
+			PlayerIndex:         gdoc.PlayerOnTurn,
 		}, nil
 	case ipc.ClientGameplayEvent_CHALLENGE_PLAY:
 		return &ipc.GameEvent{

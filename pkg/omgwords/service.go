@@ -620,6 +620,10 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 
 		// Clone the document to work on - we'll only update the real document if everything succeeds
 		gdocClone := proto.Clone(g).(*ipc.GameDocument)
+		if g.Type == ipc.GameType_ANNOTATED {
+			// The annotator typed this rack, so amending the move later keeps it.
+			gdocClone.Events[evtIndex].RackKnownBeforeMove = newRack
+		}
 		cwgame.LogTileState(gdocClone, "setracks-after-clone")
 
 		// Restore the original rack in g (in case we need to rollback)
@@ -935,7 +939,11 @@ func replayImportedHistory(ctx context.Context, cfg *wglconfig.Config, gdoc *ipc
 
 	// Then replay events.
 	return cwgame.ReplayEvents(ctx, cfg, gdoc, lo.Map(gh.Events, func(evt *macondo.GameEvent, index int) *ipc.GameEvent {
-		return utilities.MacondoEvtToOMGEvt(evt, index, letterdist)
+		e := utilities.MacondoEvtToOMGEvt(evt, index, letterdist)
+		if gdoc.Type == ipc.GameType_ANNOTATED {
+			cwgame.NoteWrittenRack(e)
+		}
+		return e
 	}), false)
 }
 
