@@ -86,6 +86,18 @@ var V2 = Params{
 	EstablishedRatingDeviation: 160,
 }
 
+// AgedRD is a rating deviation `seconds` after it was saved: RD grows with
+// time away, as in step 6 of Glicko-2, which Rate applies before rating a
+// game. It's what a player's next game would start from.
+func (p Params) AgedRD(rd, volatility float64, seconds int64) float64 {
+	if seconds <= 0 {
+		return rd
+	}
+	g := rd / p.Conversion
+	g = math.Sqrt(g*g + float64(seconds)/float64(p.RatingPeriodSeconds)*volatility*volatility)
+	return math.Min(g*p.Conversion, math.Max(rd, p.MaximumRatingDeviation))
+}
+
 // Rate rates a player under V1.
 func Rate(
 	playerUnscaledRating float64,
