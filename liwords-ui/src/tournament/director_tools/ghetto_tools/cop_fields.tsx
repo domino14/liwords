@@ -24,19 +24,19 @@ export type SingleRdCtrlFieldsProps = {
   players?: TournamentPerson[];
 };
 
+// The earliest round the default hot round can be. Earlier than this there
+// is too much event left for the leader's control to mean much. A division
+// with fewer rounds, such as a one-day event, doesn't reach it, so its
+// default hot round is past its last round and control loss stays off.
+export const earliestDefaultHotRound = 8;
+
 // The first round of hot pairings, 1-based: the first round paired from the
 // round just before it, as in a live event, rather than lagged from two
 // rounds back. COP's control loss check needs current standings, so it runs
 // from here on. It is usually the fourth-to-last round, but never before
-// round 8: with fewer rounds there is too little event left for the leader's
-// control to mean much, so a division of 7 rounds or fewer gets a round past
-// its last one, which leaves control loss off.
+// earliestDefaultHotRound.
 export const defaultHotRound = (totalRounds: number) =>
-  Math.max(totalRounds - 3, 8);
-
-// Below this many rounds, such as a one-day event, control loss is off by
-// default (see defaultHotRound).
-export const copControlLossMinRounds = 8;
+  Math.max(totalRounds - 3, earliestDefaultHotRound);
 
 // Get default COP values
 export const getCOPDefaults = (totalRounds: number) => {
@@ -187,7 +187,7 @@ export const COPRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
             <strong>Short events.</strong> COP's full set of checks isn't
             recommended for a one-day event. Control loss needs current
             standings and several rounds left to act on, so it is off by default
-            in a division of fewer than {copControlLossMinRounds} rounds, and
+            in a division of fewer than {earliestDefaultHotRound} rounds, and
             starts at round 8 in a division of 8 to 11 rounds. COP still works
             out the prize contenders, keeps them playing each other, separates
             Gibsonized players, and pairs the final round as King of the Hill

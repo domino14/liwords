@@ -35,8 +35,8 @@ import { useClient } from "../../utils/hooks/connect";
 import classes from "./pairing_planner.module.css";
 import { ApplyModal } from "./apply_modal";
 import {
-  copControlLossMinRounds,
   defaultHotRound,
+  earliestDefaultHotRound,
 } from "../director_tools/ghetto_tools/cop_fields";
 
 // The pairing planner previews how each pre-paired scheme would pair the
@@ -611,13 +611,13 @@ const COPSettings = (props: {
         round on, COP checks for a player who could win every remaining game and
         still lose the event for never having played the leader, and pairs them
         with the leader. It's usually the fourth-to-last round; the default is
-        that, but no earlier than round {copControlLossMinRounds}. Leave it
+        that, but no earlier than round {earliestDefaultHotRound}. Leave it
         blank for the default.
       </Text>
-      {totalRounds < copControlLossMinRounds && (
+      {totalRounds < earliestDefaultHotRound && (
         <Text size="xs" c="dimmed">
           COP's full set of checks isn't recommended for a short event, such as
-          a one-day one. With fewer than {copControlLossMinRounds} rounds there
+          a one-day one. With fewer than {earliestDefaultHotRound} rounds there
           is too little left for control loss to act on, so it's off unless you
           pick a round. COP still finds the prize contenders, keeps them playing
           each other, and pairs the final round as King of the Hill.
