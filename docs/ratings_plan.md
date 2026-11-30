@@ -232,6 +232,11 @@ ClickHouse instead (above), so the switch doesn't wait for it.
 many profiles it would write and changes nothing (a read-only login works).
 The real run needs a login that can write.
 
+Before it, the servers must run the same rating code as the replay
+(#2395's aged seeding, #2401's pools): after the switch, they rate new games
+and those ratings must continue the replay. Not between 18:00 and 22:00 UTC
+(the database backup).
+
 1. Catch up the extract while ratings run normally.
 2. Set `config:rating-system` to `paused`, and wait 10 seconds for games
    being rated to finish.
@@ -257,9 +262,11 @@ Games in progress keep going. One that ends after the switch is rated under
 v2, as if it had been part of the replay; its header still shows the v1
 rating it started with.
 
-After the switch, deploy the follow-up: the lobby's established-only seek
-filter (RD 90 in the front end) and league placement (which should leave out
-puzzle ratings, still on the old scale).
+Right after the switch, deploy the follow-up (#2400): the lobby's
+established-only seek filter (RD 90 in the front end), the 1200 starting
+rating shown in the front end, seek rating ranges for pools a player hasn't
+played, RD aged to now wherever it's shown or checked, and league placement
+(which should leave out puzzle ratings, still on the old scale).
 
 ### 6. Remove the old copies
 
@@ -273,6 +280,14 @@ puzzle ratings, still on the old scale).
   rating has drifted since the game began. Weekly rating periods could be tried
   on past data with the rerate tool.
 - **Puzzle ratings** (`LexiconToPuzzleVariantKey`) are separate.
+- **Renaming the pool keys** (`NWL18` → `NWL`, `NSWL20` holding NSWL23, and
+  so on) is a separate step a week or so after the switch, not part of it.
+  Saved ratings are the only place the keys are stored, and since #2401 the
+  names live in one table in Go and one copy in the frontend. The order: deploy
+  code that reads the new name and falls back to the old one, but still writes
+  the old one; rename the keys in every profile, puzzle ratings included,
+  while ratings are paused; deploy code that writes the new names; later, drop
+  the fallback. The ClickHouse v1 history loader maps old names to new ones.
 - **Future versions:** a v3 is another rerate run with a new version number.
 
 ## Constraints for whoever picks this up
