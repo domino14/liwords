@@ -11,8 +11,8 @@ Rough order, since each repo depends on the one before:
    - `go.mod`: bump word-golib (and macondo).
    - `pkg/memento/letterdistributions/<name>` and `pkg/memento/tiles-<name>.png`, plus the `tiles.go` entries (for GIF/PNG rendering).
    - `liwords-ui/src/constants/alphabets.ts`: the new alphabet (scores, counts, vowels, categories, `bnjyable`).
-   - `pkg/entity/lexica.go`, `pkg/entity/ratings.go` (a new rating family key), `pkg/entity/sought_game.go`, `pkg/omgwords/service.go`.
-   - `liwords-ui/src/shared/lexica.ts`: a new entry plus both rating-name maps. Also `lexicon_display.tsx`, `sought_game_interactions.ts` and `loader.ts`.
+   - `pkg/entity/lexica.go`, `pkg/entity/ratings.go` (a new family in `RatingPools`, named without the edition so later editions share it), `pkg/entity/sought_game.go`, `pkg/omgwords/service.go`.
+   - `liwords-ui/src/shared/lexica.ts`: a new entry, the same family in `ratingPools` (`TestRatingPoolsMatchFrontend` compares it with Go), and a display name in `InternalRatingNameToProfileRatingName`. Also `lexicon_display.tsx`, `sought_game_interactions.ts` and `loader.ts`.
    - The proto comment listing supported distributions (`api/proto/ipc/omgwords.proto`). Regenerate with `go generate`, never `make proto`.
    - `pkg/analysis/service.go` `MinMacondoVersion` → the macondo version that supports the alphabet (PR #1955).
 5. Then the same file build, verification and rollout as a version update (SKILL.md steps 1, 3, 5–8), with a klv2 that has to come from somewhere real (magpie/wolges autoplay), not a copy.

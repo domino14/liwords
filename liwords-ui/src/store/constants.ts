@@ -8,6 +8,7 @@ import {
 } from "../utils/cwgame/common";
 import { Alphabet, machineLetterToRune } from "../constants/alphabets";
 import { WooglesError } from "../gen/api/proto/ipc/errors_pb";
+import { lexiconRatingPool } from "../shared/lexica";
 
 export type PlayerOrder = "p0" | "p1";
 
@@ -111,18 +112,7 @@ export const ratingKey = (
     const a = timeCtrlToDisplayName(secs, incrementSecs, maxOvertime);
     tfmt = a[1];
   }
-  let lexVariant = lexicon;
-  // These are just used for the hard-coded rating keys in the profile.
-  if (lexicon.startsWith("NWL")) {
-    lexVariant = "NWL18";
-  }
-  if (lexicon.startsWith("CSW")) {
-    lexVariant = "CSW19";
-  }
-  if (lexicon.startsWith("ECWL")) {
-    lexVariant = "ECWL";
-  }
-  return `${lexVariant}.${variant}.${tfmt}`;
+  return `${lexiconRatingPool(lexicon)}.${variant}.${tfmt}`;
 };
 
 const initialTimeLabel = (secs: number) => {
