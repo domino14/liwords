@@ -66,7 +66,7 @@ Copy into `$WASM`: `NEW.kwg`, `NEW.kad`, `NEW.klv2` (from `OLD.klv2` or the supp
 Grep for every mention first: `git grep -n 'OLD' -- ':!*.kwg' ':!*.kad' ':!*.klv2' ':!*_pb*'`. The usual edits (compare with commit `ddb1199d` for NSF25 and PR #1381 for CSW24):
 
 - `pkg/entity/lexica.go`: in `AllowedNewGameLexica`, **replace** OLD with NEW. This list is the only thing stopping new games on OLD.
-- `liwords-ui/src/shared/lexica.ts`: rename the `AllLexica` entry's key, `code`, and `matchName` if it's versioned. Update `shortDescription`, and the `longDescription` copyright year if it has one. **Do not touch** `lexiconCodeToInternalRatingName` or `InternalRatingNameToProfileRatingName`: ratings are keyed by family (`NSF*` → `NSF21`), so players keep their rating across editions. `pkg/entity/ratings.go` `transformLexiconName` is the same, so leave it alone.
+- `liwords-ui/src/shared/lexica.ts`: rename the `AllLexica` entry's key, `code`, and `matchName` if it's versioned. Update `shortDescription`, and the `longDescription` copyright year if it has one. **Do not touch** `ratingPools` or `InternalRatingNameToProfileRatingName`: ratings are keyed by family (`NSF*` → `NSF21`), so players keep their rating across editions. `RatingPools` in `pkg/entity/ratings.go` is the same, so leave it alone. (A new edition already matches its family's prefix; `TestRatingPoolsCoverNewGameLexica` fails if it doesn't.)
 - `liwords-ui/src/shared/lexicon_display.tsx`:
   - `lexiconOrder`: replace OLD with NEW.
   - `puzzleLexica`: replace OLD if it's there.
