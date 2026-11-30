@@ -29,6 +29,8 @@ type Props = {
   // For COP: the first round of hot pairings, 1-based, which its control
   // loss check starts at. Past the last round, control loss stays off.
   hotRound: number;
+  // For COP: how many places win prizes; 0 if not given yet.
+  placePrizes: number;
   // For the Round Robin and the Team Round Robin: how many rounds in a row
   // each pair plays.
   perOpponent: number;
@@ -69,6 +71,7 @@ export const ApplyModal = (props: Props) => {
 
   const rest = total > rounds;
   const cop = then === PairingMethod.PAIRING_METHOD_COP;
+  const needsPlacePrizes = rest && cop && props.placePrizes < 1;
   // Control loss runs from the hot round, or from the first COP round if
   // the hot round comes before it. Never below round 2, so the 0-based
   // activation round sent is never 0, which reads as unset.
@@ -111,6 +114,7 @@ export const ApplyModal = (props: Props) => {
             : create(RoundControlSchema, {
                 pairingMethod: then,
                 controlLossActivationRound: cop ? hotRound - 1 : 0,
+                placePrizes: cop ? props.placePrizes : 0,
               });
         controls.push(rdCtrlFromSetting(setting, total, r));
       }
@@ -170,6 +174,18 @@ export const ApplyModal = (props: Props) => {
           division starts. Other settings use their defaults; change them in Set
           round controls.
         </Text>
+        {rest && cop && props.placePrizes > 0 && (
+          <Text size="sm">
+            COP pairs for {props.placePrizes}{" "}
+            {props.placePrizes === 1 ? "prize place" : "prize places"}.
+          </Text>
+        )}
+        {needsPlacePrizes && (
+          <Alert color="red">
+            Enter how many places win prizes on the planner page. COP needs it
+            to know who is still in contention.
+          </Alert>
+        )}
         {teamProblem && <Alert color="yellow">{teamProblem}</Alert>}
         {error && (
           <Alert color="red" title="Couldn't set the round controls">
@@ -183,7 +199,7 @@ export const ApplyModal = (props: Props) => {
           <Button
             onClick={apply}
             loading={saving}
-            disabled={!!teamProblem || rounds > total}
+            disabled={!!teamProblem || rounds > total || needsPlacePrizes}
           >
             Set round controls
           </Button>

@@ -150,8 +150,14 @@ export const PairingPlanner = (props: Props) => {
   // The first round of hot pairings, which COP's control loss check starts
   // at; blank for the default, which follows the rounds in the division.
   const [hotRound, setHotRound] = useState<number | "">("");
+  // How many places win prizes, which COP pairs the contenders for. No
+  // default: COP's usual 4 is most of a small division, where it keeps
+  // nearly everyone in contention and repeats pairings to keep them
+  // playing each other.
+  const [placePrizes, setPlacePrizes] = useState<number | "">("");
   useEffect(() => {
     setHotRound("");
+    setPlacePrizes("");
   }, [division]);
   const hotRoundFor = hotRound === "" ? defaultHotRound(totalRounds) : hotRound;
   const copRest =
@@ -380,9 +386,12 @@ export const PairingPlanner = (props: Props) => {
               />
             )}
             {intent !== PlannerIntent.PLANNER_WHOLE_EVENT && copRest && (
-              <HotRoundInput
-                value={hotRound}
-                onChange={setHotRound}
+              <COPSettings
+                placePrizes={placePrizes}
+                onPlacePrizesChange={setPlacePrizes}
+                players={Math.max(registered, expected || 0)}
+                hotRoundValue={hotRound}
+                onHotRoundChange={setHotRound}
                 hotRound={hotRoundFor}
                 firstCOPRound={rounds + 1}
                 totalRounds={totalRounds}
@@ -515,6 +524,7 @@ export const PairingPlanner = (props: Props) => {
           perOpponent={request.perOpponent}
           then={thenFor}
           hotRound={hotRoundFor}
+          placePrizes={placePrizes === "" ? 0 : placePrizes}
           numRounds={numRounds}
           total={totalRounds}
           hasTeams={anyTeams}
@@ -529,18 +539,23 @@ export const PairingPlanner = (props: Props) => {
   );
 };
 
-// Asks for the first round of hot pairings: the pairings that matter most,
-// made right after the round before them ends, from its results, rather than
-// lagged from two rounds back. COP's control loss check starts there.
-const HotRoundInput = (props: {
-  value: number | "";
-  onChange: (v: number | "") => void;
+// Asks for what COP needs to know about the event: how many places win
+// prizes, and the first round of hot pairings, the pairings that matter
+// most, made right after the round before them ends. COP's control loss
+// check starts there.
+const COPSettings = (props: {
+  placePrizes: number | "";
+  onPlacePrizesChange: (v: number | "") => void;
+  // Registered or expected, whichever is more.
+  players: number;
+  hotRoundValue: number | "";
+  onHotRoundChange: (v: number | "") => void;
   // The round it comes to, with the default filled in.
   hotRound: number;
   firstCOPRound: number;
   totalRounds: number;
 }) => {
-  const { hotRound, firstCOPRound, totalRounds } = props;
+  const { hotRound, firstCOPRound, totalRounds, players } = props;
   const off = hotRound > totalRounds;
   const from = Math.max(hotRound, firstCOPRound);
   const description = off
@@ -550,16 +565,45 @@ const HotRoundInput = (props: {
       : `Rounds ${from}–${totalRounds}`;
   return (
     <Stack gap={4}>
-      <NumberInput
-        label="Hot pairings start in round"
-        description={description}
-        placeholder={off ? "None" : `${hotRound}`}
-        min={1}
-        max={50}
-        value={props.value}
-        onChange={(v) => props.onChange(typeof v === "number" ? v : "")}
-        w={260}
-      />
+      <Group align="flex-start" gap="md">
+        <NumberInput
+          label="Places that win prizes"
+          description={
+            props.placePrizes === "" ? (
+              <Text span inherit c="red">
+                Needed for COP
+              </Text>
+            ) : (
+              "Counting from 1st place"
+            )
+          }
+          min={1}
+          max={Math.max(players, 1)}
+          value={props.placePrizes}
+          onChange={(v) =>
+            props.onPlacePrizesChange(typeof v === "number" ? v : "")
+          }
+          w={200}
+        />
+        <NumberInput
+          label="Hot pairings start in round"
+          description={description}
+          placeholder={off ? "None" : `${hotRound}`}
+          min={1}
+          max={50}
+          value={props.hotRoundValue}
+          onChange={(v) =>
+            props.onHotRoundChange(typeof v === "number" ? v : "")
+          }
+          w={260}
+        />
+      </Group>
+      <Text size="xs" c="dimmed">
+        COP keeps the players who can still win a prize playing each other, and
+        to do that it will repeat pairings. Count only the places that win
+        something: in a small division, counting too many keeps nearly everyone
+        in contention, and the same pairs can meet round after round.
+      </Text>
       <Text size="xs" c="dimmed">
         Hot pairings are the ones that matter most. In a live event they're made
         right after the round before them ends, from its results. From this
