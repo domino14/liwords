@@ -107,11 +107,30 @@ func Middleware(checker Checker, apiKeyUser APIKeyUser) func(http.Handler) http.
 			w.Header().Set("Retry-After", strconv.Itoa(secs))
 			if errWriter.IsSupported(r) {
 				_ = errWriter.Write(w, r, connect.NewError(connect.CodeResourceExhausted,
-					errors.New("too many requests; try again in "+strconv.Itoa(secs)+" seconds")))
+					errors.New("Too many requests. Try again in "+waitText(secs)+".")))
 				return
 			}
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 		})
+	}
+}
+
+// waitText says how long to wait the way a person would: "40 seconds",
+// "11 minutes", "2 hours". It rounds up, so waiting that long is enough.
+func waitText(secs int) string {
+	plural := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return strconv.Itoa(n) + " " + unit + "s"
+	}
+	switch {
+	case secs < 90:
+		return plural(secs, "second")
+	case secs < 2*60*60:
+		return plural((secs+59)/60, "minute")
+	default:
+		return plural((secs+3599)/3600, "hour")
 	}
 }
 

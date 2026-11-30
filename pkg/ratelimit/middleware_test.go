@@ -174,6 +174,36 @@ func TestRefusedConnectRequest(t *testing.T) {
 	var body struct{ Code, Message string }
 	is.NoErr(json.Unmarshal(w.Body.Bytes(), &body))
 	is.Equal(body.Code, "resource_exhausted")
+	is.Equal(body.Message, "Too many requests. Try again in 2 seconds.")
+}
+
+func TestRefusalSaysMinutes(t *testing.T) {
+	is := is.New(t)
+	f := &fakeChecker{result: Result{Allowed: false, RetryAfter: 639 * time.Second}}
+	w, _ := serve(f, request(analysisPath, "1.2.3.4"))
+	is.Equal(w.Header().Get("Retry-After"), "639") // still seconds for programs
+	var body struct{ Code, Message string }
+	is.NoErr(json.Unmarshal(w.Body.Bytes(), &body))
+	is.Equal(body.Message, "Too many requests. Try again in 11 minutes.")
+}
+
+func TestWaitText(t *testing.T) {
+	is := is.New(t)
+	for secs, want := range map[int]string{
+		1:    "1 second",
+		2:    "2 seconds",
+		89:   "89 seconds",
+		90:   "2 minutes",
+		120:  "2 minutes",
+		121:  "3 minutes", // rounds up, so waiting that long is enough
+		639:  "11 minutes",
+		3600: "60 minutes",
+		7199: "120 minutes",
+		7200: "2 hours",
+		7201: "3 hours",
+	} {
+		is.Equal(waitText(secs), want)
+	}
 }
 
 func TestRefusedPlainRequest(t *testing.T) {
