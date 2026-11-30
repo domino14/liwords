@@ -599,10 +599,11 @@ const COPSettings = (props: {
         />
       </Group>
       <Text size="xs" c="dimmed">
-        COP keeps the players who can still win a prize playing each other, and
-        to do that it will repeat pairings. Count only the places that win
-        something: in a small division, counting too many keeps nearly everyone
-        in contention, and the same pairs can meet round after round.
+        Please enter the exact number of places you're paying. It changes the
+        pairings: COP uses it to decide who is still in contention for a prize,
+        and pairs those players against each other. Too many places keeps nearly
+        everyone in contention, which in a small division can repeat the same
+        pairings round after round.
       </Text>
       <Text size="xs" c="dimmed">
         Hot pairings are the ones that matter most. In a live event they're made
