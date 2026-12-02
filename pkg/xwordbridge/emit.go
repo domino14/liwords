@@ -84,7 +84,9 @@ func MoveEvents(before, after *xwordgame.State, m *xwordgame.Move, res *xwordgam
 		return nil, fmt.Errorf("xwordbridge: %s is not a move MoveEvents writes", m.Type)
 	}
 	out.Events = append(out.Events, evt)
-	out.Events = append(out.Events, endingEvents(before, after, p, res.Score,
+	scores := before.Scores
+	scores[p] += res.Score
+	out.Events = append(out.Events, endingEvents(scores, after, p,
 		res.EndRackBonusPlayer, res.EndRackBonus, res.ScorelessPenalties, alph)...)
 	if res.GameOver {
 		out.setFinal(after, res.Winner)
@@ -94,14 +96,12 @@ func MoveEvents(before, after *xwordgame.State, m *xwordgame.Move, res *xwordgam
 
 // endingEvents are the end-of-game adjustments a move triggered, in the order
 // macondo writes them: the rack bonus to the player who went out, or a rack
-// penalty for each player, the mover first. moverGain is what the mover's
-// score rose by in the move itself, before any adjustment.
-func endingEvents(before, after *xwordgame.State, mover int, moverGain int32,
+// penalty for each player, the mover first. score is each player's total
+// before the adjustments.
+func endingEvents(score [xwordgame.MaxPlayers]int32, after *xwordgame.State, mover int,
 	bonusPlayer int8, bonus int32, penalties *[xwordgame.MaxPlayers]int32,
 	alph *tilemapping.TileMapping) []*macondopb.GameEvent {
 
-	score := before.Scores
-	score[mover] += moverGain
 	var evts []*macondopb.GameEvent
 	if bonusPlayer >= 0 {
 		b := int(bonusPlayer)
@@ -125,6 +125,78 @@ func endingEvents(before, after *xwordgame.State, mover int, moverGain int32,
 		}
 	}
 	return evts
+}
+
+// ChallengeEvents is what macondo writes when a challenge of play -- the
+// challenged play's event, as written -- moved the game from before to after
+// with outcome out. millis is the challenger's time remaining.
+//
+//   - Under the triple rule the challenge ends the game: a phony comes off the
+//     board, and the winner is whoever was right.
+//   - Otherwise a phony comes off the board (PHONY_TILES_RETURNED), which is a
+//     scoreless turn for the challenger and can end the game on six of them.
+//   - A wrong challenge costs the challenger their turn under the double rule
+//     (UNSUCCESSFUL_CHALLENGE_TURN_LOSS), and otherwise pays the challengee a
+//     bonus (CHALLENGE_BONUS, including the single rule's zero).
+//   - If the challengee had gone out, a wrong challenge ends the game with
+//     their rack bonus.
+func ChallengeEvents(before, after *xwordgame.State, play *macondopb.GameEvent,
+	out *xwordgame.ChallengeOutcome, alph *tilemapping.TileMapping, millis int32) *Emitted {
+
+	em := &Emitted{LastKnownRackPlayer: -1, PlayState: playStateToMacondo(after.PlayState)}
+	challenger, challengee := int(out.Challenger), int(out.Challengee)
+
+	if out.PhonyReturned {
+		em.Events = append(em.Events, &macondopb.GameEvent{
+			Type:            macondopb.GameEvent_PHONY_TILES_RETURNED,
+			PlayerIndex:     play.PlayerIndex,
+			LostScore:       play.Score,
+			Cumulative:      play.Cumulative - play.Score,
+			Rack:            play.Rack,
+			PlayedTiles:     play.PlayedTiles,
+			MillisRemaining: millis,
+		})
+		em.LastKnownRackPlayer, em.LastKnownRack = challengee, play.Rack
+	}
+	switch {
+	case out.TripleChallenge:
+		// Nothing more is written: the challenge itself decided the game.
+	case out.TurnLoss:
+		em.Events = append(em.Events, &macondopb.GameEvent{
+			Type:            macondopb.GameEvent_UNSUCCESSFUL_CHALLENGE_TURN_LOSS,
+			PlayerIndex:     uint32(challenger),
+			Cumulative:      before.Scores[challenger],
+			Rack:            rackString(before, challenger, alph),
+			MillisRemaining: millis,
+		})
+	case out.PlayLegal:
+		em.Events = append(em.Events, &macondopb.GameEvent{
+			Type:            macondopb.GameEvent_CHALLENGE_BONUS,
+			PlayerIndex:     play.PlayerIndex,
+			Rack:            rackString(before, challengee, alph),
+			Bonus:           out.BonusPoints,
+			Cumulative:      play.Cumulative + out.BonusPoints,
+			MillisRemaining: millis,
+		})
+	}
+
+	// The scores the ending adjustments start from: where the challenge left
+	// them, before any.
+	scores := after.Scores
+	if out.EndRackBonusPlayer >= 0 {
+		scores[out.EndRackBonusPlayer] -= out.EndRackBonus
+	}
+	if out.ScorelessPenalties != nil {
+		for q := range scores {
+			scores[q] += out.ScorelessPenalties[q]
+		}
+	}
+	em.Events = append(em.Events, endingEvents(scores, after, challenger,
+		out.EndRackBonusPlayer, out.EndRackBonus, out.ScorelessPenalties, alph)...)
+	if out.GameOver {
+		em.setFinal(after, out.Winner)
+	}
+	return em
 }
 
 // setFinal records a finished game's scores and winner. decided is the winner

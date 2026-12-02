@@ -70,6 +70,11 @@ var ErrUnsupportedEvent = errors.New("xwordbridge: unsupported event type")
 // ReplayResult is where a replay ended up, and what it had to do to get there.
 type ReplayResult struct {
 	State *xwordgame.State
+	// Prev is the position before the last move when that move was a tile
+	// placement still open to challenge, and nil otherwise. Its racks are as
+	// the replay had them partway through, where the opponent's is a guess;
+	// PositionBeforeLastPlay corrects them.
+	Prev *xwordgame.State
 	// Applied counts events fed to the state machine; Regenerated counts
 	// derived events skipped because the machine produces them itself.
 	Applied     int
@@ -334,6 +339,8 @@ func ReplayHistory(hist *macondopb.GameHistory, r *xwordgame.Rules, rng xwordgam
 			prev = nil
 		}
 	}
+
+	res.Prev = prev
 
 	// The log's last word on the racks. Every event before this only recorded
 	// the mover's rack, so the final position needs both.
