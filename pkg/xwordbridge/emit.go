@@ -199,6 +199,32 @@ func ChallengeEvents(before, after *xwordgame.State, play *macondopb.GameEvent,
 	return em
 }
 
+// TimePenaltyEvent is the TIME_PENALTY event liwords writes when a game ends
+// with player over time, after xwordgame's ApplyTimePenalty took points off
+// their score: after is the position with the penalty applied, and millis is
+// how far over they went (negative).
+func TimePenaltyEvent(after *xwordgame.State, player int, points int32, millis int32,
+	alph *tilemapping.TileMapping) *macondopb.GameEvent {
+	return &macondopb.GameEvent{
+		Type:            macondopb.GameEvent_TIME_PENALTY,
+		PlayerIndex:     uint32(player),
+		Rack:            rackString(after, player, alph),
+		LostScore:       points,
+		Cumulative:      after.Scores[player],
+		MillisRemaining: millis,
+	}
+}
+
+// FinalResult is a finished game's final scores and winner, as the history
+// records them once every adjustment, time penalties included, is in. decided
+// is the winner the ending chose -- the opponent of a player who timed out,
+// say -- or -1 to let the scores decide (-1 again for a tie).
+func FinalResult(after *xwordgame.State, decided int8) (scores []int32, winner int32) {
+	e := &Emitted{}
+	e.setFinal(after, decided)
+	return e.FinalScores, e.Winner
+}
+
 // setFinal records a finished game's scores and winner. decided is the winner
 // the ending chose, or -1 to let the scores decide.
 func (e *Emitted) setFinal(after *xwordgame.State, decided int8) {
