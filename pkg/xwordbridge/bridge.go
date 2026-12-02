@@ -26,6 +26,7 @@ import (
 
 	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	macondomove "github.com/domino14/macondo/move"
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 )
@@ -285,4 +286,23 @@ func equalWords(a, b []tilemapping.MachineWord) bool {
 		}
 	}
 	return true
+}
+
+// MoveFromMacondo is the xwordgame move for a macondo move: what macondo was
+// asked to play, so xwordgame can be asked the same. Both mark a
+// played-through square with the zero tile.
+func MoveFromMacondo(m *macondomove.Move) (*xwordgame.Move, error) {
+	switch m.Action() {
+	case macondomove.MoveTypePlay:
+		row, col, vertical := m.CoordsAndVertical()
+		return xwordgame.NewPlacementMove(row, col, vertical,
+			append(tilemapping.MachineWord(nil), m.Tiles()...)), nil
+	case macondomove.MoveTypeExchange:
+		return xwordgame.NewExchangeMove(append(tilemapping.MachineWord(nil), m.Tiles()...)), nil
+	case macondomove.MoveTypePass:
+		return xwordgame.NewPassMove(), nil
+	case macondomove.MoveTypeChallenge:
+		return xwordgame.NewChallengeMove(), nil
+	}
+	return nil, fmt.Errorf("xwordbridge: no xwordgame move for macondo's %v", m.Action())
 }

@@ -3,7 +3,9 @@ package gameplay_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -94,8 +96,39 @@ func recreateDB() (*pgxpool.Pool, *stores.Stores, *config.Config) {
 }
 
 func TestMain(m *testing.M) {
+	// Every game these tests play is also decided by xwordgame, and any
+	// disagreement fails the run: the referee shadow's own test.
+	DefaultConfig.ShadowReferee = true
 	code := m.Run()
+	gameplay.WaitRefereeShadow()
+	if !refereeShadowClean() && code == 0 {
+		code = 1
+	}
 	os.Exit(code)
+}
+
+// refereeShadowClean prints what the referee shadow compared during the run
+// and reports whether it found no mismatch and no panic.
+func refereeShadowClean() bool {
+	clean := true
+	counts := gameplay.RefereeShadowCounts()
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Println("referee shadow:")
+	for _, k := range keys {
+		n := counts[k]
+		fmt.Printf("  %-28s ok %4d  mismatch %d  skipped %d  errored %d\n", k, n[0], n[1], n[2], n[3])
+		if n[1] > 0 || n[3] > 0 {
+			clean = false
+		}
+	}
+	if !clean {
+		fmt.Println("referee shadow: mismatches or panics; see referee-shadow-mismatch in the log")
+	}
+	return clean
 }
 
 func variantKey(req *pb.GameRequest) entity.VariantKey {

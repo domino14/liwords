@@ -599,6 +599,7 @@ func main() {
 
 	go pubsubBus.ProcessMessages(ctx)
 	go gamestore.RunShadowSummary(ctx, cfg, time.Hour)
+	go gameplay.RunRefereeShadowSummary(ctx, cfg, time.Hour)
 
 	// COP rounds are paired by pair_round jobs, outside the tournament lock.
 	// On even with -run-jobs=false: another server's runner pairs them.

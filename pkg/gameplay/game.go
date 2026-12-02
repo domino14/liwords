@@ -521,6 +521,7 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 	}
 	numEvts := len(entGame.Game.History().Events)
 	// curTurn := entGame.Game.Turn()
+	shadow := beginChallengeShadow(ctx, entGame, timeRemaining)
 
 	var returnedTiles string
 	var err error
@@ -543,11 +544,13 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 
 	valid, err := entGame.Game.ChallengeEvent(0, timeRemaining)
 	if err != nil {
+		shadow.challenged(entGame, numEvts, false, "", err)
 		return err
 	}
 	if valid {
 		returnedTiles = ""
 	}
+	shadow.challenged(entGame, numEvts, valid, returnedTiles, nil)
 	resultEvent := &pb.ServerChallengeResultEvent{
 		Valid:         valid,
 		ChallengeRule: entGame.ChallengeRule(),
@@ -647,8 +650,15 @@ func PlayMove(ctx context.Context,
 
 	log.Debug().Msg("validating")
 
+	// A challenge is shadowed in handleChallenge, where it is decided.
+	var shadow *refShadow
+	if m.Action() != move.MoveTypeChallenge {
+		shadow = beginMoveShadow(ctx, entGame, m, timeRemaining)
+	}
+
 	_, err := entGame.Game.ValidateMove(m)
 	if err != nil {
+		shadow.rejected(err)
 		// Invalid-word plays (VOID challenge rule) form legal words on the board but
 		// fail lexicon validation. FormedWords succeeds only for a geometrically legal
 		// tile play, so a successful call here — after ValidateMove failed — uniquely
@@ -687,8 +697,10 @@ func PlayMove(ctx context.Context,
 	entGame.RecordTimeOfMove(onTurn)
 	err = entGame.Game.PlayMove(m, true, timeRemaining)
 	if err != nil {
+		shadow.rejected(err)
 		return err
 	}
+	shadow.played(entGame, oldTurnLength)
 
 	// Get the turn(s) that we _just_ appended to the history
 	turns := entGame.Game.History().Events[oldTurnLength:]
@@ -837,6 +849,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 		// ignore the challenge, pass instead.
 		if entGame.Game.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
 			log.Debug().Msg("timed out, so passing instead of processing the submitted move")
+			ctx = withTimeoutPass(ctx)
 			cge = &pb.ClientGameplayEvent{
 				Type:   pb.ClientGameplayEvent_PASS,
 				GameId: cge.GameId,
@@ -883,10 +896,11 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 	} else {
 		m, err := clientEventToMove(cge, &entGame.Game)
 		if err != nil {
+			shadowUnparsedMove(ctx, entGame, cge, err)
 			return entGame, err
 		}
 
-		err = PlayMove(ctx, entGame, stores, userID, onTurn, timeRemaining, m)
+		err = PlayMove(withClientEvent(ctx, cge), entGame, stores, userID, onTurn, timeRemaining, m)
 		if err != nil {
 			return entGame, err
 		}
@@ -1002,7 +1016,7 @@ func TimedOut(ctx context.Context, stores *stores.Stores, timedout string, gameI
 	// If opponent played out, auto-pass instead of forfeiting.
 	if entGame.Game.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
 		log.Debug().Msg("timed out, so auto-passing instead of forfeiting")
-		_, err = handleEventAfterLockingGame(ctx, stores,
+		_, err = handleEventAfterLockingGame(withTimeoutPass(ctx), stores,
 			entGame.Game.PlayerIDOnTurn(), &pb.ClientGameplayEvent{
 				Type:   pb.ClientGameplayEvent_PASS,
 				GameId: gameID,
