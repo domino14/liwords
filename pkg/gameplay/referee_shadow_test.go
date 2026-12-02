@@ -3,6 +3,8 @@ package gameplay_test
 import (
 	"testing"
 
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	"github.com/domino14/word-golib/tilemapping"
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/gameplay"
@@ -90,6 +92,50 @@ func TestRefereeShadowResignNotOnTurn(t *testing.T) {
 	after := gameplay.RefereeShadowPeek("resigned/")
 	is.Equal(after[0]-before[0], int64(1))
 	is.Equal(after[1], before[1])
+	gs.cancel()
+	<-gs.donechan
+	teardownGame(gs)
+}
+
+// A phony taken off the board under the triple rule, challenged in its own
+// request so the game is rebuilt from history first, as in production.
+// macondo restores the challenger's rack from a backup its rebuild saved,
+// where that rack was a guess; xwordgame keeps the real one. The shadow
+// must not count that as a disagreement, and must still check the racks
+// against the ones the history keeps.
+func TestRefereeShadowTriplePhony(t *testing.T) {
+	is := is.New(t)
+	gs := setupNewGame(func(gr *pb.GameRequest) { gr.ChallengeRule = macondopb.ChallengeRule_TRIPLE })
+	ctx := ctxForTests()
+	before := gameplay.RefereeShadowPeek("challenge/triple")
+
+	const jesse, cesar = "3xpEkpRAy3AizbVmDg3kdi", "xjCWug7EZtDxDHX5fRZTLo"
+	gs.g.SetRacksForBoth([]*tilemapping.Rack{
+		tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
+		tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
+	})
+	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
+
+	_, err := gameplay.HandleEvent(ctx, gs.stores, jesse, &pb.ClientGameplayEvent{
+		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
+		GameId:         gs.g.GameID(),
+		PositionCoords: "8D",
+		MachineLetters: []byte{2, 1, 14, 5, 10}, // BANEJ, a phony
+	})
+	is.NoErr(err)
+	_, err = gameplay.HandleEvent(ctx, gs.stores, cesar, &pb.ClientGameplayEvent{
+		Type: pb.ClientGameplayEvent_CHALLENGE_PLAY, GameId: gs.g.GameID(),
+	})
+	is.NoErr(err)
+	g, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
+	is.NoErr(err)
+	is.Equal(g.GameEndReason, pb.GameEndReason_TRIPLE_CHALLENGE)
+	is.Equal(g.WinnerIdx, 1) // cesar, who challenged the phony
+
+	gameplay.WaitRefereeShadow()
+	after := gameplay.RefereeShadowPeek("challenge/triple")
+	is.Equal(after[0]-before[0], int64(1)) // compared, and agreed
+	is.Equal(after[1], before[1])          // no mismatch
 	gs.cancel()
 	<-gs.donechan
 	teardownGame(gs)

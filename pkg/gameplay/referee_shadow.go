@@ -381,7 +381,23 @@ func (sh *refShadow) compareChallenge() {
 		sh.report(diffs)
 		return
 	}
-	diffs = append(diffs, stateDiffs(s, sh.theirAfter)...)
+	if out.PhonyReturned && out.TripleChallenge {
+		// macondo takes a phony back by restoring a backup, and in a game it
+		// rebuilt from history -- every game liwords loads -- the backup holds
+		// the challenger's rack as the rebuild guessed it. Under every other
+		// rule it then sets both racks from the history's last known racks;
+		// under the triple rule it doesn't (game/challenge.go), so its racks
+		// and bag are wrong in memory, though the history it keeps is right.
+		// Compare the racks with that history instead, and leave out the bag.
+		diffs = append(diffs, stateDiffs(s, sh.theirAfter, "rack[0]", "rack[1]", "bag")...)
+		for p, want := range sh.theirHist.lastKnownRacks {
+			if got := rackLetters(s, p, alph); p < xwordgame.MaxPlayers && got != want {
+				diffs = append(diffs, fmt.Sprintf("last known rack %d: ours %q, macondo's history %q", p, got, want))
+			}
+		}
+	} else {
+		diffs = append(diffs, stateDiffs(s, sh.theirAfter)...)
+	}
 
 	if out.PhonyReturned && !out.TripleChallenge {
 		pm, err := xwordbridge.MoveFromEvent(prev, play, alph)
@@ -478,6 +494,10 @@ func (sh *refShadow) compareEnding() {
 	sh.report(diffs)
 }
 
+func rackLetters(s *xwordgame.State, p int, alph *tilemapping.TileMapping) string {
+	return tilemapping.MachineWord(s.Rack(p)).UserVisible(alph)
+}
+
 func sameMove(a, b *xwordgame.Move) bool {
 	return a.Type == b.Type && slices.Equal(a.Tiles, b.Tiles) &&
 		(a.Type != xwordgame.MoveTypePlay || a.Row == b.Row && a.Col == b.Col && a.Vertical == b.Vertical)
@@ -497,10 +517,12 @@ func errOrOK(err error) string {
 //     phony back restores a backup of them;
 //   - the words a play formed, once the game is over: xwordgame clears them
 //     as part of ending it, macondo keeps them, and neither means anything.
-func stateDiffs(ours, theirs *xwordgame.State) []string {
+//
+// skip names further fields to leave out.
+func stateDiffs(ours, theirs *xwordgame.State, skip ...string) []string {
 	var out []string
 	for _, d := range xwordbridge.CompareStates(ours, theirs) {
-		if strings.HasPrefix(d.Field, "turns[") ||
+		if slices.Contains(skip, d.Field) || strings.HasPrefix(d.Field, "turns[") ||
 			d.Field == "lastWordsFormed" && ours.PlayState == xwordgame.GameOver {
 			continue
 		}
