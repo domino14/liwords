@@ -66,3 +66,31 @@ func TestRefereeShadowTimeoutDuringFinalPass(t *testing.T) {
 	<-gs.donechan
 	teardownGame(gs)
 }
+
+// A player can resign during their opponent's turn; the shadow's
+// ApplyResignation must make the same player the winner.
+func TestRefereeShadowResignNotOnTurn(t *testing.T) {
+	is := is.New(t)
+	gs := setupNewGame()
+	ctx := ctxForTests()
+	before := gameplay.RefereeShadowPeek("resigned/")
+
+	is.Equal(gs.g.PlayerOnTurn(), 0) // jesse
+	const cesar = "xjCWug7EZtDxDHX5fRZTLo"
+	_, err := gameplay.HandleEvent(ctx, gs.stores, cesar, &pb.ClientGameplayEvent{
+		Type: pb.ClientGameplayEvent_RESIGN, GameId: gs.g.GameID(),
+	})
+	is.NoErr(err)
+	g, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
+	is.NoErr(err)
+	is.Equal(g.GameEndReason, pb.GameEndReason_RESIGNED)
+	is.Equal(g.WinnerIdx, 0) // jesse, who was on turn
+
+	gameplay.WaitRefereeShadow()
+	after := gameplay.RefereeShadowPeek("resigned/")
+	is.Equal(after[0]-before[0], int64(1))
+	is.Equal(after[1], before[1])
+	gs.cancel()
+	<-gs.donechan
+	teardownGame(gs)
+}

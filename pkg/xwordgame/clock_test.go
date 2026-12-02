@@ -222,3 +222,51 @@ func TestTimeIsAttributedToTheActingPlayer(t *testing.T) {
 		is.Equal(out.TimeAttributedTo, int8(1))
 	})
 }
+
+// Either player can resign, whenever: the opponent wins whatever the score,
+// and nothing is settled on the tiles.
+func TestApplyResignation(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		onTurn, resigns int
+		waiting         bool
+	}{
+		{"on turn", 1, 1, false},
+		{"not on turn", 1, 0, false},
+		{"after the opponent went out", 1, 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			is := is.New(t)
+			s, r := boardFixture(t, ChallengeRuleDouble)
+			alph := r.LetterDistribution.TileMapping()
+			is.NoErr(s.AssignRack(0, word(t, alph, "QUIZ")))
+			is.NoErr(s.AssignRack(1, word(t, alph, "AEIOUST")))
+			s.Scores = [MaxPlayers]int32{300, 400}
+			s.OnTurn = uint8(c.onTurn)
+			if c.waiting {
+				s.PlayState = WaitingForFinalPass
+			}
+			// As the racks hold them, sorted, to check they are untouched.
+			racks := [MaxPlayers]string{
+				tilemapping.MachineWord(s.Rack(0)).UserVisible(alph),
+				tilemapping.MachineWord(s.Rack(1)).UserVisible(alph)}
+
+			res, err := s.ApplyResignation(r, c.resigns)
+			is.NoErr(err)
+			is.True(res.GameOver)
+			is.Equal(s.PlayState, GameOver)
+			is.Equal(res.Winner, int8(1-c.resigns))
+			is.Equal(res.TimeAttributedTo, int8(c.onTurn))
+			is.Equal(s.Scores, [MaxPlayers]int32{300, 400})
+			is.Equal(res.EndRackBonusPlayer, int8(-1))
+			is.True(res.ScorelessPenalties == nil)
+			for p := range MaxPlayers {
+				is.Equal(tilemapping.MachineWord(s.Rack(p)).UserVisible(alph), racks[p])
+			}
+			is.NoErr(s.ValidateTileConservation(r.LetterDistribution))
+
+			_, err = s.ApplyResignation(r, c.resigns)
+			is.Equal(err, errGameIsOver)
+		})
+	}
+}

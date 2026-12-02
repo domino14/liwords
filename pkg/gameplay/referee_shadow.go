@@ -18,9 +18,9 @@ package gameplay
 //   - every event macondo wrote, field for field, and the history's play
 //     state, last known rack, final scores and winner.
 //
-// Challenges, timeouts, time penalties and the final result are compared the
-// same way. Resignations, and endings xwordgame does not model (aborted,
-// adjudicated, cancelled games), are counted as skipped.
+// Challenges, timeouts, resignations, time penalties and the final result are
+// compared the same way. Endings decided by the server rather than the rules
+// (aborted, adjudicated, cancelled games) are counted as skipped.
 
 import (
 	"context"
@@ -440,15 +440,20 @@ func (sh *refShadow) compareEnding() {
 	var diffs []string
 	s := sh.before.Clone()
 
-	if sh.endReason == pb.GameEndReason_TIME {
-		res, err := s.ApplyTimeout(r, sh.loser)
-		switch {
-		case err != nil:
-			diffs = append(diffs, "timeout: "+err.Error())
-		case !res.GameOver || int(res.Winner) != 1-sh.loser:
-			diffs = append(diffs, fmt.Sprintf("timeout: game over %v, winner %d; liwords: player %d lost",
-				res.GameOver, res.Winner, sh.loser))
-		}
+	var res *xwordgame.ApplyResult
+	var err error
+	switch sh.endReason {
+	case pb.GameEndReason_TIME:
+		res, err = s.ApplyTimeout(r, sh.loser)
+	case pb.GameEndReason_RESIGNED:
+		res, err = s.ApplyResignation(r, sh.loser)
+	}
+	switch {
+	case err != nil:
+		diffs = append(diffs, sh.kind+": "+err.Error())
+	case res != nil && (!res.GameOver || int(res.Winner) != 1-sh.loser):
+		diffs = append(diffs, fmt.Sprintf("%s: game over %v, winner %d; liwords: player %d lost",
+			sh.kind, res.GameOver, res.Winner, sh.loser))
 	}
 	// The penalties' sizes are liwords' policy; what xwordgame owns is
 	// applying them and what follows.

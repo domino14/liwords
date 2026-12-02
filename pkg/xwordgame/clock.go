@@ -90,3 +90,33 @@ func (s *State) ApplyTimeout(r *Rules, player int) (*ApplyResult, error) {
 }
 
 var errTimeoutNotOnTurn = errors.New("xwordgame: only the player on turn can run out of time")
+
+// ApplyResignation ends the game because the given player resigned. Their
+// opponent wins regardless of the score, and, as with a timeout, nothing is
+// settled on the tiles: scores and racks are untouched (any overtime penalty
+// is the caller's, through ApplyTimePenalty).
+//
+// Unlike a timeout, either player may resign at any moment -- liwords lets a
+// player resign during their opponent's turn -- and resigning after the
+// opponent has gone out is still a resignation, not the final pass.
+//
+// The time goes to the player on turn, whoever resigned: theirs is the clock
+// that was running, and liwords stops it.
+func (s *State) ApplyResignation(r *Rules, player int) (*ApplyResult, error) {
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	if player < 0 || player >= MaxPlayers {
+		return nil, fmt.Errorf("xwordgame: player index %d out of range", player)
+	}
+	if s.PlayState == GameOver {
+		return nil, errGameIsOver
+	}
+	res := newApplyResult()
+	res.GameOver = true
+	res.Winner = int8(otherPlayer(uint8(player)))
+	res.TimeAttributedTo = int8(s.OnTurn)
+
+	s.endGame()
+	return res, nil
+}
