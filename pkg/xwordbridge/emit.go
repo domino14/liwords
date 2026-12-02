@@ -1,0 +1,177 @@
+package xwordbridge
+
+// Turning xwordgame's results into the GameEvents liwords stores.
+//
+// This is permanent, unlike StateFromGame, Compare and quirks.go. Every event
+// in game_turns, every S3 archive and every client's view of a game is a
+// macondo GameEvent; when xwordgame decides moves, these are the events it
+// writes, and they must be the events macondo would have written, field for
+// field, or the history a game is rebuilt from changes meaning. The live
+// shadow (SHADOW_REFEREE) compares them against macondo's on every move.
+//
+// The emitter reads the position before and after the move, because events
+// carry running totals and racks at points in between. When the move drew
+// tiles, "after" must hold the racks the game will actually continue with.
+
+import (
+	"fmt"
+	"strconv"
+
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	"github.com/domino14/word-golib/tilemapping"
+
+	"github.com/woogles-io/liwords/pkg/xwordgame"
+)
+
+// Emitted is what a move adds to a game's history: its events, in order, and
+// the history-level fields it changes.
+type Emitted struct {
+	Events []*macondopb.GameEvent
+
+	// LastKnownRack is the mover's rack after a play or an exchange, which
+	// the history keeps as LastKnownRacks[LastKnownRackPlayer]; -1 when the
+	// move does not set it.
+	LastKnownRackPlayer int
+	LastKnownRack       string
+
+	PlayState macondopb.PlayState
+	// FinalScores and Winner are set when the game ended: Winner is the
+	// higher score, or -1 for a tie, unless the ending decided it.
+	FinalScores []int32
+	Winner      int32
+}
+
+// MoveEvents is what macondo writes for a tile play, pass or exchange that
+// moved the game from before to after with result res.
+func MoveEvents(before, after *xwordgame.State, m *xwordgame.Move, res *xwordgame.ApplyResult,
+	alph *tilemapping.TileMapping, millis int32) (*Emitted, error) {
+
+	p := int(before.OnTurn)
+	out := &Emitted{LastKnownRackPlayer: -1, PlayState: playStateToMacondo(after.PlayState)}
+	evt := &macondopb.GameEvent{
+		PlayerIndex:     uint32(p),
+		Cumulative:      before.Scores[p] + res.Score,
+		Rack:            rackString(before, p, alph),
+		MillisRemaining: millis,
+	}
+
+	switch m.Type {
+	case xwordgame.MoveTypePlay:
+		evt.Type = macondopb.GameEvent_TILE_PLACEMENT_MOVE
+		evt.Position = BoardCoords(m.Row, m.Col, m.Vertical)
+		evt.PlayedTiles = m.Tiles.UserVisiblePlayedTiles(alph)
+		evt.Score = res.Score
+		evt.IsBingo = res.Bingo
+		evt.NumTilesFromRack = uint32(m.TilesPlayed())
+		evt.Row, evt.Column = int32(m.Row), int32(m.Col)
+		evt.Direction = macondopb.GameEvent_HORIZONTAL
+		if m.Vertical {
+			evt.Direction = macondopb.GameEvent_VERTICAL
+		}
+		evt.WordsFormed = visibleWords(res.WordsFormed, alph)
+		out.LastKnownRackPlayer, out.LastKnownRack = p, rackString(after, p, alph)
+
+	case xwordgame.MoveTypePass:
+		evt.Type = macondopb.GameEvent_PASS
+
+	case xwordgame.MoveTypeExchange:
+		evt.Type = macondopb.GameEvent_EXCHANGE
+		evt.Exchanged = m.Tiles.UserVisible(alph)
+		evt.NumTilesFromRack = uint32(len(m.Tiles))
+		out.LastKnownRackPlayer, out.LastKnownRack = p, rackString(after, p, alph)
+
+	default:
+		return nil, fmt.Errorf("xwordbridge: %s is not a move MoveEvents writes", m.Type)
+	}
+	out.Events = append(out.Events, evt)
+	out.Events = append(out.Events, endingEvents(before, after, p, res.Score,
+		res.EndRackBonusPlayer, res.EndRackBonus, res.ScorelessPenalties, alph)...)
+	if res.GameOver {
+		out.setFinal(after, res.Winner)
+	}
+	return out, nil
+}
+
+// endingEvents are the end-of-game adjustments a move triggered, in the order
+// macondo writes them: the rack bonus to the player who went out, or a rack
+// penalty for each player, the mover first. moverGain is what the mover's
+// score rose by in the move itself, before any adjustment.
+func endingEvents(before, after *xwordgame.State, mover int, moverGain int32,
+	bonusPlayer int8, bonus int32, penalties *[xwordgame.MaxPlayers]int32,
+	alph *tilemapping.TileMapping) []*macondopb.GameEvent {
+
+	score := before.Scores
+	score[mover] += moverGain
+	var evts []*macondopb.GameEvent
+	if bonusPlayer >= 0 {
+		b := int(bonusPlayer)
+		evts = append(evts, &macondopb.GameEvent{
+			Type:          macondopb.GameEvent_END_RACK_PTS,
+			PlayerIndex:   uint32(b),
+			Cumulative:    score[b] + bonus,
+			Rack:          rackString(after, 1-b, alph),
+			EndRackPoints: bonus,
+		})
+	}
+	if penalties != nil {
+		for _, q := range []int{mover, 1 - mover} {
+			evts = append(evts, &macondopb.GameEvent{
+				Type:        macondopb.GameEvent_END_RACK_PENALTY,
+				PlayerIndex: uint32(q),
+				Cumulative:  score[q] - penalties[q],
+				Rack:        rackString(after, q, alph),
+				LostScore:   penalties[q],
+			})
+		}
+	}
+	return evts
+}
+
+// setFinal records a finished game's scores and winner. decided is the winner
+// the ending chose, or -1 to let the scores decide.
+func (e *Emitted) setFinal(after *xwordgame.State, decided int8) {
+	e.FinalScores = []int32{after.Scores[0], after.Scores[1]}
+	switch {
+	case decided >= 0:
+		e.Winner = int32(decided)
+	case after.Scores[0] > after.Scores[1]:
+		e.Winner = 0
+	case after.Scores[0] < after.Scores[1]:
+		e.Winner = 1
+	default:
+		e.Winner = -1
+	}
+}
+
+// BoardCoords writes coordinates as macondo and the client do: "8H" for a
+// play across from row 8, column H; "H8" for a play down. The inverse of
+// ParseCoords.
+func BoardCoords(row, col int, vertical bool) string {
+	r, c := strconv.Itoa(row+1), string(rune('A'+col))
+	if vertical {
+		return c + r
+	}
+	return r + c
+}
+
+func rackString(s *xwordgame.State, p int, alph *tilemapping.TileMapping) string {
+	return tilemapping.MachineWord(s.Rack(p)).UserVisible(alph)
+}
+
+func visibleWords(words []tilemapping.MachineWord, alph *tilemapping.TileMapping) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = w.UserVisible(alph)
+	}
+	return out
+}
+
+func playStateToMacondo(ps xwordgame.PlayState) macondopb.PlayState {
+	switch ps {
+	case xwordgame.WaitingForFinalPass:
+		return macondopb.PlayState_WAITING_FOR_FINAL_PASS
+	case xwordgame.GameOver:
+		return macondopb.PlayState_GAME_OVER
+	}
+	return macondopb.PlayState_PLAYING
+}

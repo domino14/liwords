@@ -2,8 +2,10 @@ package xwordbridge
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/matryer/is"
 	"github.com/rs/zerolog"
 	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestMain(m *testing.M) {
@@ -340,7 +343,7 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 	for _, pc := range parityConfigs {
 		t.Run(pc.name, func(t *testing.T) {
 			t.Parallel()
-			plays, exchanges, passes, games, endings, rejected := 0, 0, 0, 0, 0, 0
+			plays, exchanges, passes, games, endings, rejected, emitted := 0, 0, 0, 0, 0, 0, 0
 
 			for seed := range pc.seeds {
 				rng := rand.New(rand.NewPCG(uint64(seed), 2024))
@@ -392,6 +395,8 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 						t.Fatalf("seed %d turn %d: building macondo move: %v", seed, turn, err)
 					}
 
+					before := s.Clone()
+					numEvents := len(g.History().Events)
 					res, ourErr := s.ApplyMove(r, rng, m)
 					theirErr := g.PlayMove(mm, true, 0)
 					if (ourErr == nil) != (theirErr == nil) {
@@ -445,6 +450,11 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 					if err := s.ValidateTileConservation(r.LetterDistribution); err != nil {
 						t.Fatalf("seed %d turn %d: %v", seed, turn, err)
 					}
+					// The events we would write must be the ones macondo
+					// wrote, once we hold the tiles it drew.
+					compareEmitted(t, fmt.Sprintf("seed %d turn %d %s", seed, turn, m.Type),
+						before, s, theirs, m, res, g, numEvents, r.LetterDistribution)
+					emitted++
 					// Every reachable position must clone to something
 					// indistinguishable from itself. This is the cheapest place
 					// to cover Clone and the digest across all nine
@@ -486,8 +496,8 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 			// distributions land on another. What does differ per
 			// distribution is the scoring, and that is compared after every
 			// single move.
-			t.Logf("%s: %d/%d games finished (%d endgame adjustments verified); %d plays, %d rejected, %d exchanges, %d passes",
-				pc.name, games, pc.seeds, endings, plays, rejected, exchanges, passes)
+			t.Logf("%s: %d/%d games finished (%d endgame adjustments verified); %d plays, %d rejected, %d exchanges, %d passes; events of %d moves compared",
+				pc.name, games, pc.seeds, endings, plays, rejected, exchanges, passes, emitted)
 			if plays < pc.minPlays {
 				t.Errorf("only %d plays landed, wanted at least %d -- this configuration is not measuring what it claims",
 					plays, pc.minPlays)
@@ -523,6 +533,45 @@ func diffIgnoringDraws(ours, theirs *xwordgame.State, gameOver bool) []Divergenc
 		out = append(out, d)
 	}
 	return out
+}
+
+// compareEmitted checks that MoveEvents writes exactly the events, and the
+// history fields, that macondo's PlayMove just wrote, comparing around the
+// draw: a copy of our position adopts macondo's racks first.
+func compareEmitted(t *testing.T, where string, before, ours, theirs *xwordgame.State,
+	m *xwordgame.Move, res *xwordgame.ApplyResult, g *macondogame.Game, numEvents int,
+	ld *tilemapping.LetterDistribution) {
+	t.Helper()
+	after := ours.Clone()
+	adopted := *res
+	if err := AdoptDraw(after, [xwordgame.MaxPlayers][]tilemapping.MachineLetter{theirs.Rack(0), theirs.Rack(1)},
+		&adopted, ld); err != nil {
+		t.Fatalf("%s: %v", where, err)
+	}
+	em, err := MoveEvents(before, after, m, &adopted, ld.TileMapping(), 0)
+	if err != nil {
+		t.Fatalf("%s: %v", where, err)
+	}
+	hist := g.History()
+	want := hist.Events[numEvents:]
+	if len(em.Events) != len(want) {
+		t.Fatalf("%s: %d events, macondo wrote %d: ours %v, macondo %v", where, len(em.Events), len(want), em.Events, want)
+	}
+	for i := range want {
+		if !proto.Equal(em.Events[i], want[i]) {
+			t.Fatalf("%s: event %d:\n ours   %v\n macondo %v", where, i, em.Events[i], want[i])
+		}
+	}
+	if em.PlayState != hist.PlayState {
+		t.Fatalf("%s: play state %v, macondo %v", where, em.PlayState, hist.PlayState)
+	}
+	if p := em.LastKnownRackPlayer; p >= 0 && em.LastKnownRack != hist.LastKnownRacks[p] {
+		t.Fatalf("%s: last known rack %q, macondo %q", where, em.LastKnownRack, hist.LastKnownRacks[p])
+	}
+	if res.GameOver && (!slices.Equal(em.FinalScores, hist.FinalScores) || em.Winner != hist.Winner) {
+		t.Fatalf("%s: final scores %v winner %d, macondo %v winner %d",
+			where, em.FinalScores, em.Winner, hist.FinalScores, hist.Winner)
+	}
 }
 
 // scoresBeforeEndgameAdjustment undoes the rack-based adjustment a finished
