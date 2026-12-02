@@ -146,6 +146,18 @@ func challengeBoth(t *testing.T, where string, g *macondogame.Game, s *xwordgame
 	play := hist.Events[len(hist.Events)-1]
 	wentOut := s.PlayState == xwordgame.WaitingForFinalPass
 
+	// Decide it from macondo's live position, as the shadow and phase 2 do,
+	// not from ours: the two agree on everything compared, but macondo's
+	// turn number counts the history's events, ours only moves.
+	live, err := StateFromGame(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if divs := CompareStates(live, s); len(divs) > 0 {
+		t.Fatalf("%s: before the challenge: %s", where, joinDivs(divs))
+	}
+	*s = *live
+
 	prev, err := PositionBeforeLastPlay(hist, r, s)
 	if err != nil {
 		t.Fatalf("%s: %v", where, err)
