@@ -23,6 +23,7 @@ import (
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/safego"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
@@ -62,14 +63,16 @@ func NewHistoryArchiver(bucket string, s3Client *s3.Client, store archiveStore) 
 // because the process stopped, keeps its turn rows, and the maintenance sweep
 // archives it later.
 func (h *HistoryArchiver) ArchiveInBackground(ctx context.Context, g *entity.Game) {
-	ctx = context.WithoutCancel(ctx)
+	ctx = log.Ctx(ctx).With().Str("gameID", g.GameID()).Logger().WithContext(context.WithoutCancel(ctx))
 	h.inFlight.Add(1)
-	go func() {
+	// A panic leaves the game's turn rows in place, like any other failure,
+	// for the maintenance sweep to archive.
+	safego.Go(ctx, "archive-game", func() {
 		defer h.inFlight.Done()
 		if err := h.ArchiveAndCleanup(ctx, g); err != nil {
 			log.Error().Err(err).Str("gameID", g.GameID()).Msg("archive-cleanup-error")
 		}
-	}()
+	}, nil)
 }
 
 // Wait blocks until the archives started by ArchiveInBackground finish, or ctx
