@@ -18,6 +18,7 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/safego"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -109,4 +110,31 @@ func TestArchiveInBackgroundReturnsAtOnceAndWaitWaits(t *testing.T) {
 	is.Equal(store.committedKey(), want)
 	_, uploaded := puts.Load("/games-bucket/" + want)
 	is.True(uploaded)
+}
+
+// panickingArchiveStore panics when the archiver asks for the turns.
+type panickingArchiveStore struct{ stallingArchiveStore }
+
+func (*panickingArchiveStore) GetTurns(context.Context, string) ([]models.GetGameTurnsRow, error) {
+	panic("store blew up")
+}
+
+// A panic while archiving must not take the process down, and must still
+// release Wait, which shutdown blocks on.
+func TestArchiveInBackgroundSurvivesAPanic(t *testing.T) {
+	is := is.New(t)
+
+	mcg := newMacondoGame([2]*entity.User{{UUID: "u1", Username: "one"}, {UUID: "u2", Username: "two"}})
+	mcg.StartGame()
+	g := entity.NewGame(mcg, &pb.GameRequest{Lexicon: "NWL20"})
+	g.History().Uid = "bgArchivePanic"
+
+	before := safego.Panics()
+	archiver := NewHistoryArchiver("games-bucket", nil, &panickingArchiveStore{})
+	archiver.ArchiveInBackground(context.Background(), g)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	is.NoErr(archiver.Wait(ctx))
+	is.Equal(safego.Panics(), before+1)
 }

@@ -25,6 +25,7 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/safego"
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
@@ -402,7 +403,9 @@ func (s *DBStore) spawnShadowLoadFromTurns(ctx context.Context, g models.Game, t
 	if work == nil {
 		return
 	}
-	go work(zerolog.Ctx(ctx).WithContext(context.WithoutCancel(ctx)))
+	ctx = zerolog.Ctx(ctx).With().Str("gameID", g.Uuid.String).Logger().WithContext(context.WithoutCancel(ctx))
+	safego.Go(ctx, "shadow-load-from-turns", func() { work(ctx) },
+		func(any) { loadShadowCounts.errored.Add(1) })
 }
 
 // shadowLoadWork prepares the comparison and returns it as a closure, or nil if
@@ -655,10 +658,10 @@ func (s *DBStore) SpawnShadowCompare(ctx context.Context, g *entity.Game) {
 		racks[p] = g.Game.RackLettersFor(p)
 	}
 
-	go s.shadowCompareTurns(
-		zerolog.Ctx(ctx).WithContext(context.WithoutCancel(ctx)),
-		g.GameID(), rules, want, racks, len(hist.Events),
-	)
+	ctx = zerolog.Ctx(ctx).With().Str("gameID", g.GameID()).Logger().WithContext(context.WithoutCancel(ctx))
+	safego.Go(ctx, "shadow-compare-turns", func() {
+		s.shadowCompareTurns(ctx, g.GameID(), rules, want, racks, len(hist.Events))
+	}, func(any) { turnsShadowCounts.errored.Add(1) })
 }
 
 // shadowCompareTurns rebuilds a position from game_turns rows and compares it,
