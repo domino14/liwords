@@ -20,6 +20,7 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 
 	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/kad"
 )
 
 // RulesSpec is a game's configuration as liwords stores it: names, not objects.
@@ -96,11 +97,26 @@ func RulesFor(cfg *macondoconfig.Config, spec RulesSpec) (*xwordgame.Rules, erro
 		ExchangeLimit:      xwordgame.ExchangeLimitForLexicon(spec.Lexicon),
 	}
 	if spec.Lexicon != "" {
-		k, err := kwg.GetKWG(cfg.WGLConfig(), spec.Lexicon,
-			kwg.WithDistribution(spec.LetterDistribution))
-		if err == nil {
-			r.Lexicon = kwg.Lexicon{KWG: *k}
-		}
+		r.Lexicon = lexiconFor(cfg, spec)
 	}
 	return r, nil
+}
+
+// lexiconFor loads the word list a game's variant checks against, or nil if
+// it is not on disk. WordSmog accepts any anagram of a word, which the .kad
+// answers in one walk; every other variant spells words out, from the .kwg.
+func lexiconFor(cfg *macondoconfig.Config, spec RulesSpec) xwordgame.Lexicon {
+	if xwordgame.Variant(spec.Variant).MatchesAnagrams() {
+		lex, err := kad.Get(cfg.WGLConfig(), spec.Lexicon, spec.LetterDistribution)
+		if err != nil {
+			return nil
+		}
+		return lex
+	}
+	k, err := kwg.GetKWG(cfg.WGLConfig(), spec.Lexicon,
+		kwg.WithDistribution(spec.LetterDistribution))
+	if err != nil {
+		return nil
+	}
+	return kwg.Lexicon{KWG: *k}
 }
