@@ -1,6 +1,6 @@
 # Referee phase 1: xwordgame decides live moves alongside macondo
 
-Status: plan for approval, nothing built (2026-11-17).
+Status: approved 2026-12-01, with the decisions below. PR 1 is in progress.
 
 Phase 1 of "After the split" in `pr1975_split.md`; the work items are in #2037.
 macondo keeps deciding and serving every move. Behind `SHADOW_REFEREE`,
@@ -46,18 +46,31 @@ move), not from `StateFromTurns`.
 The one exception is a challenge, which needs the position *before* the
 challenged play (below).
 
-### Drawn tiles
+### Drawn tiles: compared around the draw
 
 macondo and xwordgame draw replacement tiles with different random sources, so
-their racks after a play will almost never match. Two ways to handle it:
+their racks after a play will almost never match. The shadow checks that
+xwordgame drew the same *number* of tiles and that macondo's drawn tiles were
+in the bag before the move, then sets xwordgame's rack and bag to macondo's
+before comparing the rest.
 
-- **Compare around the draw (recommended).** Check that xwordgame drew the
-  same *number* of tiles, that macondo's drawn tiles were in the bag before
-  the move, and then set xwordgame's rack and bag to macondo's before comparing
-  the rest. Simple, and it doesn't couple the shadow to the bag's internals.
-- **Script xwordgame's `Rand`** to pick the tiles macondo drew. `Rand` is only
-  `IntN(n)`, so this needs the bag's order inside the shadow. More exact,
-  more fragile.
+(Rejected: scripting xwordgame's `Rand` to pick macondo's tiles. `Rand` is only
+`IntN(n)`, so the shadow would have to know the bag's walk order, and forcing
+the tiles proves nothing more about the move.)
+
+### WordSmog: a `.kad` lexicon of our own
+
+In WordSmog a play is valid when some anagram of each word is a word.
+xwordgame asks its `Lexicon` for `HasAnagram`; word-golib's `kwg.Lexicon`
+answers by searching the `.kwg` for an arrangement, while macondo reads the
+lexicon's `.kad`, a graph of sorted letters where the check is one walk. The
+two files are built separately and can disagree.
+
+liwords gets its own `.kad` lexicon (word-golib's `kwg` only, no macondo):
+load the file through word-golib's cache, tally the letters, and walk them in
+order from the root at node 0's arc. It is checked against the `.kwg`
+anagrammer over every word of a lexicon, and the shadow hands it to xwordgame
+for WordSmog games, so WordSmog is compared in phase 1 like everything else.
 
 ### Challenges need the position before the challenged play
 
@@ -99,62 +112,60 @@ background goroutine, like `SpawnShadowCompare` does.
 
 ### Shadows must never take the API down
 
-liwords has no panic-recovery middleware, and a panic in any goroutine kills
-the whole process. The background goroutines in `pkg/stores/game` don't
-recover today: `shadowCompareTurns` (`db.go`), the load shadow's `work`, and
-the two archive goroutines in `s3.go`. Those are running in production now.
-The first PR adds a small `safeGo` helper that recovers, logs the panic with
-the game ID, and counts it, and uses it for all of those. The referee shadow
-uses it from the start.
+A panic in any goroutine kills the whole process, and the background
+goroutines in `pkg/stores/game` didn't recover: `shadowCompareTurns`
+(`db.go`), the load shadow's `work`, and the archive upload in `s3.go`, all
+running in production. (Socket message handlers recover, in
+`bus.recoverToError`; these goroutines are outside them.) The first PR adds
+`safego.Go`, which recovers, logs the panic with the game ID and stack, and
+counts it, and uses it for all three. The referee shadow uses it from the
+start.
 
 ## The PRs, in order
 
-Each one widens what the shadow checks, so real traffic is checked as early as
-possible instead of waiting for everything.
+Three PRs. The shadows already running replay recorded moves with the word
+check off and the racks taken from the record, so they prove xwordgame reaches
+macondo's positions; none of them has xwordgame *decide* anything. What is
+missing is the code that has it decide -- move parsing, the emitter, the
+position before a live challenge -- and the hooks.
 
-1. **`safeGo` for the existing shadows and archive goroutines.** Small, and
+1. **`safego` for the existing shadows and the archive goroutine.** Small, and
    worth having whether or not phase 1 goes ahead.
-2. **Rules fixes from #2037 that would otherwise drown the comparison:**
-   - liwords never sends an exchange of zero tiles;
-   - a range check on tile codes (an undesignated blank, or one outside the
-     alphabet);
-   - `ApplyTimeout`: a timeout while waiting for the final pass is an
-     automatic pass, not a forfeit, and the timed-out player must be on turn;
-   - `RulesFor` can be told a lexicon is required, so live callers fail
-     instead of rejecting every play.
-3. **Client move parsing:** a `ClientGameplayEvent` to an `xwordgame.Move`,
-   replacing `CreateAndScorePlacementMove` for the shadow, including
-   spelled-out letters on occupied squares turned into play-through markers.
-   Tested against macondo's parsing on the same events.
-4. **The event emitter,** with the parity differential
-   (`TestStateMachineParityAgainstMacondo`) extended to compare events, not
-   just positions.
-5. **The shadow itself,** behind `SHADOW_REFEREE`, for tile plays, passes,
-   exchanges and rejections. Other move kinds count as "skipped". **Deploy and
-   turn it on here.**
-6. **Challenges:** the position before the challenged play, returned tiles
-   for `ServerChallengeResultEvent`, and challenges added to the differential
-   for all six rules, including plays that go out and triple challenges. This
-   closes the gap in #2037: challenge decisions have never been compared
-   against macondo's.
-7. **Clock and endings:** timeouts, the overtime penalty, end-rack points and
-   penalties, and the winner after penalties.
-
-The week-long bar starts when PR 7 is on.
+2. **The groundwork, with no change to what production does.** Library code
+   and tests:
+   - **Rules fixes from #2037** that would otherwise drown the comparison:
+     liwords never sends an exchange of zero tiles; a range check on tile
+     codes (an undesignated blank, or one outside the alphabet);
+     `ApplyTimeout` treats a timeout while waiting for the final pass as an
+     automatic pass, not a forfeit, and requires the timed-out player to be on
+     turn; and `RulesFor` can be told a lexicon is required, so live callers
+     fail instead of rejecting every play.
+   - **Client move parsing:** a `ClientGameplayEvent` to an `xwordgame.Move`,
+     replacing `CreateAndScorePlacementMove` for the shadow, including
+     spelled-out letters on occupied squares turned into play-through markers.
+     Tested against macondo's parsing on the same events.
+   - **The `.kad` lexicon** for WordSmog (above).
+   - **The event emitter,** with the parity differential
+     (`TestStateMachineParityAgainstMacondo`) extended to compare decisions and
+     events, not just positions: rejections, challenges under all six rules
+     (including plays that go out and triple challenges), timeouts, and
+     endings. This closes the gap in #2037: challenge decisions have never
+     been compared against macondo's.
+   - **The position before a challenged play,** from the in-memory history.
+3. **The shadow itself,** behind `SHADOW_REFEREE`, for every move kind at
+   once: tile plays, passes, exchanges, rejections, challenges (with returned
+   tiles for `ServerChallengeResultEvent`), timeouts, the overtime penalty,
+   end-rack points and penalties, the winner after penalties, and WordSmog.
+   **Deploy and turn it on here;** the week-long bar starts then.
 
 ## Left out of phase 1
 
-- **WordSmog.** macondo checks WordSmog words against the `.kad` anagram file,
-  and xwordgame against the `.kwg`. Fixing that brings macondo's `alphadawg`
-  into `rules.go`, which is meant to outlive macondo. Phase 1 counts WordSmog
-  moves as skipped; the fix belongs to phase 2, with the wider WordSmog
-  differential.
 - **Everything in #2037's phase 2 and 3 lists:** `InvalidWordsError` listing
   the words, empty-row decoding, dealing new games, moving the protos.
 
-## Decisions for the user
+## Decisions (2026-12-01)
 
-- Compare around the draw, or script `Rand`? (Recommended: around the draw.)
-- Is leaving WordSmog out of phase 1 acceptable?
-- Turn `SHADOW_REFEREE` on in production as soon as PR 5 deploys, or wait
-  until challenges (PR 6) are in?
+- Drawn tiles are compared around the draw, not scripted.
+- WordSmog is in phase 1, through liwords' own `.kad` lexicon, not macondo's.
+- Three PRs instead of seven; `SHADOW_REFEREE` goes on once, with every move
+  kind covered.
