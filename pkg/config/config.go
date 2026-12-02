@@ -98,6 +98,11 @@ type Config struct {
 	// says whether the turns read path could be turned on, and it also counts
 	// how often the AppendTurns/Set race actually tears a read.
 	ShadowTurnsLoad bool
+	// ShadowReferee has xwordgame decide every move macondo decides, in the
+	// background, and logs every disagreement (referee-shadow-mismatch).
+	// Nothing it decides is served. Phase 1 of
+	// docs/mikado/referee_phase1_plan.md.
+	ShadowReferee bool
 }
 
 type ctxKey string
@@ -122,6 +127,7 @@ func (c *Config) Load(args []string) error {
 	fs.BoolVar(&c.QuitAfterMigration, "quit-after-migration", false, "quit after running migrations (for dedicated migration tasks)")
 	fs.BoolVar(&c.DualWriteTurns, "dual-write-turns", false, "dual-write game events to game_turns alongside history bytea (migration phase 2)")
 	fs.BoolVar(&c.ShadowTurnsLoad, "shadow-turns-load", false, "on every live-game load, also rebuild from game_turns and compare; never served (migration phase 3)")
+	fs.BoolVar(&c.ShadowReferee, "shadow-referee", false, "have xwordgame decide every move alongside macondo and log disagreements; never served (referee phase 1)")
 	fs.BoolVar(&c.ShadowTurns, "shadow-turns", false, "shadow-compare turns-based reconstruction against history bytea on every Get (migration phase 2)")
 
 	fs.StringVar(&c.DBHost, "db-host", "", "the database host")

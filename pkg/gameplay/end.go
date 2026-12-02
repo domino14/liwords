@@ -88,6 +88,7 @@ func withLockedGame(ctx context.Context, stores *stores.Stores, gameID string,
 func performEndgameDuties(ctx context.Context, g *entity.Game,
 	stores *stores.Stores) error {
 	log := zerolog.Ctx(ctx)
+	shadow := beginEndingShadow(ctx, g)
 
 	log.Debug().Interface("game-end-reason", g.GameEndReason).Msg("checking-game-over")
 	// The game is over already. Set an end game reason if there hasn't been
@@ -196,6 +197,7 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	// The history's winner is set in macondo based on just the score of the game
 	// However we are possibly editing it above.
 	g.History().Winner = int32(g.WinnerIdx)
+	shadow.ended(g, evtIdxBeforePenalties)
 
 	// Set the game quickdata
 
