@@ -132,6 +132,7 @@ Resources:
             - { Name: DUAL_WRITE_TURNS, Value: "1" }
             - { Name: SHADOW_TURNS, Value: "1" }
             - { Name: SHADOW_TURNS_LOAD, Value: "1" }
+            - { Name: SHADOW_REFEREE, Value: "1" }
           # Read from SSM SecureStrings when the task starts.
           Secrets:
             - Name: DB_PASSWORD
