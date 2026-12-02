@@ -26,6 +26,12 @@ var errLastMoveNotAPlay = errors.New("xwordbridge: the last move is not a tile p
 //   - the challenger keeps the rack they hold now -- the play didn't touch it;
 //   - the challengee gets back the rack recorded in the play's event;
 //   - and the bag is what is left.
+//
+// The turn number is current's less one, whatever the replay counted. The two
+// count differently -- macondo's live game counts every event in the
+// history, challenge bonuses and returned phonies included, the replay only
+// moves -- and AdjudicateChallenge checks that exactly one turn separates the
+// positions it is given, so the one before must count the way current does.
 func PositionBeforeLastPlay(hist *macondopb.GameHistory, r *xwordgame.Rules,
 	current *xwordgame.State) (*xwordgame.State, error) {
 
@@ -61,6 +67,10 @@ func PositionBeforeLastPlay(hist *macondopb.GameHistory, r *xwordgame.Rules,
 	if err := prev.AssignRack(challenger, current.Rack(challenger)); err != nil {
 		return nil, fmt.Errorf("xwordbridge: restoring the challenger's rack: %w", err)
 	}
+	if current.TurnNum == 0 {
+		return nil, errLastMoveNotAPlay
+	}
+	prev.TurnNum = current.TurnNum - 1
 	return prev, nil
 }
 
