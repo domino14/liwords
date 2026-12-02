@@ -46,6 +46,7 @@ var (
 	errGameAlreadyStarted = errors.New("game already started")
 
 	errChallengeNotLastPlay = errors.New("only the last play can be challenged")
+	errEmptyExchange        = errors.New("you must exchange at least one tile")
 )
 
 const (
@@ -238,6 +239,12 @@ func clientEventToMove(cge *pb.ClientGameplayEvent, g *game.Game) (*move.Move, e
 		tiles, err := tilemapping.ToMachineWord(evtTiles, g.Alphabet())
 		if err != nil {
 			return nil, err
+		}
+		// macondo would take an exchange of nothing as a scoreless exchange,
+		// which is a pass that doesn't count as one. The UI never sends it;
+		// refuse it, as xwordgame does.
+		if len(tiles) == 0 {
+			return nil, errEmptyExchange
 		}
 		// zeroIsPlaythrough=false: we're removing tiles (including blanks) from rack for exchange
 		leaveMW, err := tilemapping.Leave(rack.TilesOn(), tiles, false)

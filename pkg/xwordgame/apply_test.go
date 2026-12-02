@@ -3,6 +3,7 @@ package xwordgame
 import (
 	"errors"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/domino14/word-golib/tilemapping"
@@ -590,4 +591,39 @@ func randomPlacementFromRack(s *State, rng *rand.Rand, maxLtr tilemapping.Machin
 		return nil
 	}
 	return NewPlacementMove(row, col, vertical, tiles)
+}
+
+// A tile outside the alphabet, or a blank played as nothing, is refused before
+// it can reach the board -- even when the rack seems to hold it.
+func TestTileCodesOutsideTheAlphabetAreRefused(t *testing.T) {
+	s, r := boardFixture(t, ChallengeRuleDouble)
+	alph := r.LetterDistribution.TileMapping()
+	n := tilemapping.MachineLetter(alph.NumLetters())
+	if err := s.AssignRack(0, word(t, alph, "?AT")); err != nil {
+		t.Fatal(err)
+	}
+	a := word(t, alph, "A")[0]
+
+	for _, c := range []struct {
+		name string
+		m    *Move
+	}{
+		{"blank played as nothing", NewPlacementMove(7, 7, false, tilemapping.MachineWord{a, 0x80})},
+		{"blank played past the alphabet", NewPlacementMove(7, 7, false, tilemapping.MachineWord{a, n.Blank()})},
+		{"letter past the alphabet", NewPlacementMove(7, 7, false, tilemapping.MachineWord{a, n})},
+		{"exchange past the alphabet", NewExchangeMove(tilemapping.MachineWord{n})},
+	} {
+		_, err := s.ValidateMove(r, c.m)
+		if err == nil || !(strings.Contains(err.Error(), "alphabet") || strings.Contains(err.Error(), "as a letter")) {
+			t.Errorf("%s: want refused for its tile code, got %v", c.name, err)
+		}
+	}
+
+	// The blank as a letter, and the blank in an exchange, are fine.
+	if _, err := s.ValidateMove(r, NewPlacementMove(7, 7, false, word(t, alph, "At"))); err != nil {
+		t.Errorf("a designated blank: %v", err)
+	}
+	if _, err := s.ValidateMove(r, NewExchangeMove(word(t, alph, "?"))); err != nil {
+		t.Errorf("exchanging the blank: %v", err)
+	}
 }

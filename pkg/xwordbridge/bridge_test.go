@@ -197,9 +197,9 @@ func newGamePair(t *testing.T, pc parityConfig, seed int) (*macondogame.Game, *x
 	// Load the lexicon the way production does: with the distribution -- the
 	// mapping from letters to tiles is distribution-specific -- and from the
 	// .kad under WordSmog, so the wordsmog config checks it against macondo.
-	lex := lexiconFor(cfg, RulesSpec{Lexicon: pc.lexicon, LetterDistribution: pc.dist, Variant: string(pc.variant)})
-	if lex == nil {
-		t.Fatalf("no lexicon %s for %s", pc.lexicon, pc.variant)
+	lex, err := lexiconFor(cfg, RulesSpec{Lexicon: pc.lexicon, LetterDistribution: pc.dist, Variant: string(pc.variant)})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return g, s, &xwordgame.Rules{
 		Layout:             layout,

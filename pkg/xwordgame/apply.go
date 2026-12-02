@@ -120,6 +120,9 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 		if s.PlayState == WaitingForFinalPass {
 			return nil, errOnlyPassOrChallenge
 		}
+		if err := checkTileCodes(r.LetterDistribution, m); err != nil {
+			return nil, err
+		}
 		if len(m.Tiles) == 0 {
 			return nil, errors.New("xwordgame: an exchange must name at least one tile")
 		}
@@ -147,6 +150,9 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 	case MoveTypePlay:
 		if s.PlayState == WaitingForFinalPass {
 			return nil, errOnlyPassOrChallenge
+		}
+		if err := checkTileCodes(r.LetterDistribution, m); err != nil {
+			return nil, err
 		}
 		played := m.TilesPlayed()
 		if played > RackTileLimit {
@@ -177,6 +183,35 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 		return words, nil
 	}
 	return nil, fmt.Errorf("xwordgame: %s is not a move a player can submit", m.Type)
+}
+
+// checkTileCodes refuses a play or exchange naming a tile that is not in the
+// game's alphabet: a code past its last letter, or a blank designated as
+// nothing (or as another blank). Racks would accept such a tile -- they only
+// bound it by the largest alphabet -- and the board would then hold a letter
+// no word can contain. The client's letters reach here through ToMachineWord,
+// which cannot produce one, but nothing here may rely on that.
+//
+// In a play, the zero tile marks a played-through square. In an exchange it
+// is the blank, and a designated blank is taken as the blank, as racks store
+// it.
+func checkTileCodes(ld *tilemapping.LetterDistribution, m *Move) error {
+	n := int(ld.TileMapping().NumLetters())
+	for _, ml := range m.Tiles {
+		letter := int(ml.Unblank())
+		switch {
+		case ml == 0:
+			continue
+		case ml.IsBlanked() && letter == 0:
+			if m.Type == MoveTypeExchange {
+				continue
+			}
+			return errors.New("xwordgame: a blank must be played as a letter")
+		case letter >= n:
+			return fmt.Errorf("xwordgame: tile %d is not in the alphabet", ml)
+		}
+	}
+	return nil
 }
 
 // ApplyMove validates and applies a move by the player on turn.

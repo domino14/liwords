@@ -169,3 +169,18 @@ func TestWordCheckLimiterSweep(t *testing.T) {
 	_, kept := l.recent["idle"]
 	is.True(!kept)
 }
+
+// An exchange of nothing is refused before it reaches macondo, which would
+// take it as a scoreless exchange.
+func TestEmptyExchangeIsRefused(t *testing.T) {
+	g := wordCheckGame(t, macondopb.ChallengeRule_DOUBLE, macondogame.VarClassic)
+	_, err := clientEventToMove(&ipc.ClientGameplayEvent{Type: ipc.ClientGameplayEvent_EXCHANGE}, &g.Game)
+	if err != errEmptyExchange {
+		t.Errorf("got %v, want errEmptyExchange", err)
+	}
+	rack := g.Game.RackFor(g.Game.PlayerOnTurn()).String()
+	if _, err := clientEventToMove(&ipc.ClientGameplayEvent{
+		Type: ipc.ClientGameplayEvent_EXCHANGE, Tiles: rack[:1]}, &g.Game); err != nil {
+		t.Errorf("exchanging one tile: %v", err)
+	}
+}

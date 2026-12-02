@@ -100,6 +100,41 @@ func TestTimeoutClearsTheChallengeableePlay(t *testing.T) {
 	is.Equal(len(s.LastWordsFormed), 0)
 }
 
+func TestTimeoutRefusesThePlayerNotOnTurn(t *testing.T) {
+	is := is.New(t)
+	s, r := boardFixture(t, ChallengeRuleDouble)
+	s.OnTurn = 0
+	_, err := s.ApplyTimeout(r, 1)
+	is.Equal(err, errTimeoutNotOnTurn)
+	is.Equal(s.PlayState, Playing)
+}
+
+// Running out of time after the opponent has gone out is not a forfeit: it is
+// the final pass, so the player who went out gets the rack bonus and the score
+// decides -- here the timed-out player wins, which a forfeit would not allow.
+func TestTimeoutWhileWaitingForTheFinalPassPasses(t *testing.T) {
+	is := is.New(t)
+	s, r := boardFixture(t, ChallengeRuleDouble)
+	alph := r.LetterDistribution.TileMapping()
+	is.NoErr(s.AssignRack(0, word(t, alph, "HELLO")))
+	is.NoErr(s.AssignRack(1, word(t, alph, "QUIZ")))    // 22 points of tiles
+	s.DrawAtMost(seededRand(), s.TilesRemaining(), nil) // empty the bag
+	_, err := s.ApplyPlacement(r, seededRand(), NewPlacementMove(7, 3, false, word(t, alph, "HELLO")))
+	is.NoErr(err)
+	is.Equal(s.PlayState, WaitingForFinalPass)
+	s.Scores = [MaxPlayers]int32{100, 300}
+
+	res, err := s.ApplyTimeout(r, 1)
+	is.NoErr(err)
+	is.True(res.GameOver)
+	is.Equal(s.PlayState, GameOver)
+	is.Equal(res.EndRackBonusPlayer, int8(0))
+	is.Equal(s.Scores[0], int32(100+2*22))
+	is.Equal(s.Scores[1], int32(300))
+	is.Equal(res.Winner, int8(-1)) // the score decides: player 1 still wins
+	is.Equal(res.TimeAttributedTo, int8(1))
+}
+
 func TestTimeoutRefusesAFinishedGame(t *testing.T) {
 	is := is.New(t)
 	s, r := boardFixture(t, ChallengeRuleDouble)
