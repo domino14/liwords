@@ -1,6 +1,6 @@
 # Referee phase 1: xwordgame decides live moves alongside macondo
 
-Status: approved 2026-12-01, with the decisions below. PR 1 is in progress.
+Status: approved 2026-12-01, with the decisions below. PR 1 merged (#2406); PR 2 is #2407.
 
 Phase 1 of "After the split" in `pr1975_split.md`; the work items are in #2037.
 macondo keeps deciding and serving every move. Behind `SHADOW_REFEREE`,
@@ -152,6 +152,15 @@ position before a live challenge -- and the hooks.
      endings. This closes the gap in #2037: challenge decisions have never
      been compared against macondo's.
    - **The position before a challenged play,** from the in-memory history.
+   What PR 2 built, for PR 3 to call: `kad.Get` (via `RulesForLive`),
+   `MoveFromClient`, `MoveEvents`, `ChallengeEvents`, `TimePenaltyEvent`,
+   `FinalResult`, `PositionBeforeLastPlay`, `ReturnedTiles` and `AdoptDraw`
+   (compare around the draw, including an ending a draw fed into), all in
+   `pkg/xwordbridge`. Its differentials have both engines decide every move
+   and challenge and compare the events: 3,938 moves across thirteen
+   configurations and 3,408 challenges under every rule, all identical. The
+   void configurations still land few plays from random tiles, so most of
+   the accept side under void will first be seen on real traffic.
 3. **The shadow itself,** behind `SHADOW_REFEREE`, for every move kind at
    once: tile plays, passes, exchanges, rejections, challenges (with returned
    tiles for `ServerChallengeResultEvent`), timeouts, the overtime penalty,
@@ -159,6 +168,11 @@ position before a live challenge -- and the hooks.
    **Deploy and turn it on here;** the week-long bar starts then.
 
 ## Left out of phase 1
+
+- **Downloading a `.kad`.** In production macondo downloads a lexicon's
+  `.kad` when it builds a WordSmog game's rules, before any move, so the file
+  is on disk whenever the shadow reads it; `kad.Get` only reads. Once macondo
+  is off the live path (phase 2), liwords needs its own download.
 
 - **Everything in #2037's phase 2 and 3 lists:** `InvalidWordsError` listing
   the words, empty-row decoding, dealing new games, moving the protos.

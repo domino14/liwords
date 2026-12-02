@@ -11,6 +11,7 @@ package xwordbridge
 // but not in production would make the corpus evidence worthless.
 
 import (
+	"errors"
 	"fmt"
 
 	macondoboard "github.com/domino14/macondo/board"
@@ -20,6 +21,7 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 
 	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/kad"
 )
 
 // RulesSpec is a game's configuration as liwords stores it: names, not objects.
@@ -96,11 +98,47 @@ func RulesFor(cfg *macondoconfig.Config, spec RulesSpec) (*xwordgame.Rules, erro
 		ExchangeLimit:      xwordgame.ExchangeLimitForLexicon(spec.Lexicon),
 	}
 	if spec.Lexicon != "" {
-		k, err := kwg.GetKWG(cfg.WGLConfig(), spec.Lexicon,
-			kwg.WithDistribution(spec.LetterDistribution))
-		if err == nil {
-			r.Lexicon = kwg.Lexicon{KWG: *k}
+		if lex, err := lexiconFor(cfg, spec); err == nil {
+			r.Lexicon = lex
 		}
 	}
 	return r, nil
+}
+
+// RulesForLive is RulesFor for deciding moves as they are played, where a
+// missing lexicon is an error rather than something to degrade around.
+// Without one, xwordgame refuses every play under the void rule and cannot
+// decide a challenge -- and the game's players would be told their words are
+// wrong. (macondo, given no lexicon, accepts every word instead; neither is
+// right for a live game.)
+func RulesForLive(cfg *macondoconfig.Config, spec RulesSpec) (*xwordgame.Rules, error) {
+	spec = spec.Defaults()
+	if spec.Lexicon == "" {
+		return nil, errors.New("xwordbridge: a live game needs a lexicon")
+	}
+	r, err := RulesFor(cfg, spec)
+	if err != nil {
+		return nil, err
+	}
+	lex, err := lexiconFor(cfg, spec)
+	if err != nil {
+		return nil, fmt.Errorf("xwordbridge: lexicon %q: %w", spec.Lexicon, err)
+	}
+	r.Lexicon = lex
+	return r, nil
+}
+
+// lexiconFor loads the word list a game's variant checks against. WordSmog
+// accepts any anagram of a word, which the .kad answers in one walk; every
+// other variant spells words out, from the .kwg.
+func lexiconFor(cfg *macondoconfig.Config, spec RulesSpec) (xwordgame.Lexicon, error) {
+	if xwordgame.Variant(spec.Variant).MatchesAnagrams() {
+		return kad.Get(cfg.WGLConfig(), spec.Lexicon, spec.LetterDistribution)
+	}
+	k, err := kwg.GetKWG(cfg.WGLConfig(), spec.Lexicon,
+		kwg.WithDistribution(spec.LetterDistribution))
+	if err != nil {
+		return nil, err
+	}
+	return kwg.Lexicon{KWG: *k}, nil
 }

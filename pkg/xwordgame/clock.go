@@ -22,7 +22,10 @@ package xwordgame
 // flips back to work out whose move it was. A result that simply says whose
 // clock it was makes that unnecessary.
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // ApplyTimePenalty deducts an overtime penalty from a player's score.
 //
@@ -46,12 +49,21 @@ func (s *State) ApplyTimePenalty(r *Rules, player int, points int32) (*ApplyResu
 	return res, nil
 }
 
-// ApplyTimeout ends a game because the given player ran out of time. They lose
-// regardless of the score, so the winner is reported rather than inferred.
+// ApplyTimeout records that the given player ran out of time. Only the player
+// on turn's clock runs, so it must be them.
 //
-// Scores are untouched: liwords settles a timeout on the clock, not on the
-// tiles, and the losing player's remaining rack is not deducted. That differs
-// from every other ending here, which is exactly why it is worth stating.
+// Usually that ends the game and they lose regardless of the score, so the
+// winner is reported rather than inferred. Scores are untouched: liwords
+// settles a timeout on the clock, not on the tiles, and the losing player's
+// remaining rack is not deducted. That differs from every other ending here,
+// which is exactly why it is worth stating. (Any overtime penalty is the
+// caller's, through ApplyTimePenalty.)
+//
+// The exception is a timeout while the game waits for the final pass: the
+// opponent has already gone out, so there is nothing left to forfeit. liwords
+// passes for the player instead (gameplay.TimedOut), which ends the game like
+// any final pass -- the player who went out gets twice the other rack, and the
+// score decides the winner.
 func (s *State) ApplyTimeout(r *Rules, player int) (*ApplyResult, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
@@ -62,6 +74,12 @@ func (s *State) ApplyTimeout(r *Rules, player int) (*ApplyResult, error) {
 	if s.PlayState == GameOver {
 		return nil, errGameIsOver
 	}
+	if player != int(s.OnTurn) {
+		return nil, errTimeoutNotOnTurn
+	}
+	if s.PlayState == WaitingForFinalPass {
+		return s.ApplyPass(r)
+	}
 	res := newApplyResult()
 	res.GameOver = true
 	res.Winner = int8(otherPlayer(uint8(player)))
@@ -70,3 +88,5 @@ func (s *State) ApplyTimeout(r *Rules, player int) (*ApplyResult, error) {
 	s.endGame()
 	return res, nil
 }
+
+var errTimeoutNotOnTurn = errors.New("xwordgame: only the player on turn can run out of time")
