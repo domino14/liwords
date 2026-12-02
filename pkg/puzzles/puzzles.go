@@ -46,9 +46,10 @@ type PuzzleStore interface {
 }
 
 func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, reqId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, authorId string, gt ipc.GameType, multiple bool) ([]*macondopb.PuzzleCreationResponse, error) {
+	g *entity.Game, authorId string, gt ipc.GameType, multiple bool, list macondopuzzles.MoveLister) ([]*macondopb.PuzzleCreationResponse, error) {
 
-	pzls, err := macondopuzzles.CreatePuzzlesFromGame(g.Config(), int(eqLossLimit), &g.Game, req)
+	// list gives each turn's moves (StartEngine's ListMoves).
+	pzls, err := macondopuzzles.CreatePuzzlesFromGame(g.Config(), int(eqLossLimit), &g.Game, req, list)
 	if err != nil {
 		return nil, err
 	}
