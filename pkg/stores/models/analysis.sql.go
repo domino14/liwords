@@ -400,6 +400,7 @@ const getJobByGameID = `-- name: GetJobByGameID :one
 SELECT
     aj.id, aj.game_id, aj.status, aj.config_json, aj.error_message,
     aj.completed_at, aj.created_at, aj.claimed_at, aj.analysis_version, aj.result_s3_key,
+    aj.game_fingerprint,
     COALESCE(u.username, '') as analyzed_by_username
 FROM analysis_jobs aj
 LEFT JOIN users u ON u.uuid = aj.claimed_by_user_uuid
@@ -419,6 +420,7 @@ type GetJobByGameIDRow struct {
 	ClaimedAt          pgtype.Timestamptz
 	AnalysisVersion    pgtype.Int4
 	ResultS3Key        pgtype.Text
+	GameFingerprint    pgtype.Text
 	AnalyzedByUsername string
 }
 
@@ -439,6 +441,7 @@ func (q *Queries) GetJobByGameID(ctx context.Context, gameID string) (GetJobByGa
 		&i.ClaimedAt,
 		&i.AnalysisVersion,
 		&i.ResultS3Key,
+		&i.GameFingerprint,
 		&i.AnalyzedByUsername,
 	)
 	return i, err
@@ -565,6 +568,35 @@ func (q *Queries) RecordUserAnalysisRequest(ctx context.Context, arg RecordUserA
 	return err
 }
 
+const requeueChangedGameJob = `-- name: RequeueChangedGameJob :exec
+UPDATE analysis_jobs
+SET status = 'pending',
+    error_message = NULL,
+    claimed_by_user_uuid = NULL,
+    claimed_at = NULL,
+    heartbeat_at = NULL,
+    completed_at = NULL,
+    retry_count = 0,
+    priority = GREATEST(COALESCE(priority, 0), $1::INT),
+    requested_by_user_uuid = $2,
+    request_type = 'user_requested'
+WHERE id = $3
+`
+
+type RequeueChangedGameJobParams struct {
+	Priority            int32
+	RequestedByUserUuid pgtype.Text
+	ID                  uuid.UUID
+}
+
+// A user asked to reanalyze a game edited since its analysis. Like
+// ResetAnalysisJobKeepResult, but the job becomes theirs: user-requested
+// priority, and they are notified when it completes.
+func (q *Queries) RequeueChangedGameJob(ctx context.Context, arg RequeueChangedGameJobParams) error {
+	_, err := q.db.Exec(ctx, requeueChangedGameJob, arg.Priority, arg.RequestedByUserUuid, arg.ID)
+	return err
+}
+
 const resetAnalysisJobKeepResult = `-- name: ResetAnalysisJobKeepResult :exec
 UPDATE analysis_jobs
 SET status = 'pending',
@@ -605,6 +637,26 @@ type ResetAnalysisJobWithPriorityParams struct {
 // Resets job and sets custom priority (for batch requeue)
 func (q *Queries) ResetAnalysisJobWithPriority(ctx context.Context, arg ResetAnalysisJobWithPriorityParams) error {
 	_, err := q.db.Exec(ctx, resetAnalysisJobWithPriority, arg.ID, arg.Priority)
+	return err
+}
+
+const setJobGameFingerprint = `-- name: SetJobGameFingerprint :exec
+UPDATE analysis_jobs
+SET game_fingerprint = $1
+WHERE id = $2 AND claimed_by_user_uuid = $3
+`
+
+type SetJobGameFingerprintParams struct {
+	GameFingerprint   pgtype.Text
+	ID                uuid.UUID
+	ClaimedByUserUuid pgtype.Text
+}
+
+// Records the fingerprint of the game a just-claimed job is about to analyze.
+// Written on every claim, NULL included, so a reclaimed job never keeps the
+// fingerprint of a game version an earlier claim saw.
+func (q *Queries) SetJobGameFingerprint(ctx context.Context, arg SetJobGameFingerprintParams) error {
+	_, err := q.db.Exec(ctx, setJobGameFingerprint, arg.GameFingerprint, arg.ID, arg.ClaimedByUserUuid)
 	return err
 }
 

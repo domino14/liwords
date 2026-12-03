@@ -118,7 +118,7 @@ service AnalysisService {
 // Request analysis for a game
 message RequestAnalysisRequest {
   string game_id = 1;
-  bool force = 2; // Re-analyze even if completed (only allowed for legacy v0 results)
+  bool force = 2; // Re-analyze even if completed (only allowed for legacy v0 results, or a game changed since its analysis)
 }
 
 message RequestAnalysisResponse {
@@ -171,6 +171,11 @@ message GetAnalysisResultResponse {
   bytes result_proto = 2;                // Deprecated: raw bytes for backward compat
   macondo.GameAnalysisResult result = 3; // Typed result
   AnalysisRunInfo run_info = 4;          // How this analysis was produced
+  // The game was edited after it was analyzed (annotated games only), in a way
+  // that changes what the analysis would say: moves, racks, scores, turn
+  // order, lexicon and so on, but not notes or player names. The result no
+  // longer lines up with the game; it can be re-requested with force.
+  bool game_changed = 5;
 }
 
 // AnalysisRunInfo describes the job that produced an analysis. The engine

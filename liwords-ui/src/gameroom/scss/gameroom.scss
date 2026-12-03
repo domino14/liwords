@@ -924,6 +924,26 @@ p.streak-loss {
     color: m($gray-medium);
   }
 
+  .ca-game-changed {
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+
+    .ant-alert-message {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .ant-alert-description {
+      font-size: 11px;
+    }
+  }
+
+  // The analysis no longer matches the game: shown, but visibly secondary
+  // to the warning above it.
+  .ca-turns-stale {
+    opacity: 0.55;
+  }
+
   .ca-legacy-banner {
     display: flex;
     align-items: center;
