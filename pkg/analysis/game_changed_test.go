@@ -50,9 +50,13 @@ func (endedGames) GetMetadata(context.Context, string) (*ipc.GameInfoResponse, e
 	return &ipc.GameInfoResponse{GameEndReason: ipc.GameEndReason_STANDARD}, nil
 }
 
-// tenMoveGame matches fullResult: ten moves alternating between the players.
+// tenMoveGame matches fullResult: two players, ten moves alternating between
+// them.
 func tenMoveGame() *ipc.GameDocument {
-	d := &ipc.GameDocument{Lexicon: "NWL23", Variant: "classic"}
+	d := &ipc.GameDocument{
+		Players: []*ipc.GameDocument_MinimalPlayerInfo{{Nickname: "Ronan"}, {Nickname: "Josh"}},
+		Lexicon: "NWL23", Variant: "classic",
+	}
 	for i := range 10 {
 		d.Events = append(d.Events, &ipc.GameEvent{
 			Type: ipc.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: uint32(i % 2),
