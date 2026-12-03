@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { Button, Modal, Popover, Table, Tag, Typography } from "antd";
+import { Alert, Button, Modal, Popover, Table, Tag, Typography } from "antd";
 import { InfoCircleOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { Link } from "react-router";
 import { fromJsonString } from "@bufbuild/protobuf";
@@ -1088,6 +1088,8 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
         // runInfo is carried alongside the analysis rather than merged into it:
         // it describes the job that produced the result, not the game.
         const runInfo = resp.found ? resp.runInfo : undefined;
+        // The game was edited after it was analyzed (annotated games only).
+        const gameChanged = resp.found && resp.gameChanged;
         const analysis = (() => {
           if (!resp.found) return null;
           // Prefer typed result (v2+), fall back to deprecated bytes
@@ -1098,12 +1100,13 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
           }
           return null;
         })();
-        return { analysis, runInfo };
+        return { analysis, runInfo, gameChanged };
       },
     },
   );
   const result = data?.analysis ?? null;
   const runInfo = data?.runInfo;
+  const gameChanged = data?.gameChanged ?? false;
 
   const turnsForCurrentPosition = result?.turns.filter(
     (t) => t.turnNumber === currentTurn + 1,
@@ -1243,8 +1246,8 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
 
   const playerSummaryBar = result ? (
     <div className="ca-summary-bar">
-      {result.playerSummaries.map((ps) => (
-        <div key={ps.playerName} className="ca-summary-player">
+      {result.playerSummaries.map((ps, idx) => (
+        <div key={idx} className="ca-summary-player">
           <span className="ca-summary-name">{ps.playerName}</span>
           <span className="ca-summary-mi">
             Mistakes <strong>{ps.mistakeIndex.toFixed(1)}</strong>
@@ -1311,7 +1314,23 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
       ) : (
         <div className="computer-analysis">
           {toolbar}
-          {isLegacy && (
+          {gameChanged && (
+            <Alert
+              className="ca-game-changed"
+              type="warning"
+              showIcon
+              message="This game was edited after it was analyzed"
+              description="Moves, racks or scores changed since the analysis ran, so it may describe plays or positions that are no longer in the game."
+              action={
+                onRequestReanalysis && (
+                  <Button size="small" onClick={onRequestReanalysis}>
+                    Re-analyze
+                  </Button>
+                )
+              }
+            />
+          )}
+          {isLegacy && !gameChanged && (
             <div className="ca-legacy-banner">
               <span>Analyzed with older engine</span>
               <Button size="small" type="link" onClick={onRequestReanalysis}>
@@ -1319,7 +1338,7 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               </Button>
             </div>
           )}
-          <div className="ca-turns">
+          <div className={`ca-turns${gameChanged ? " ca-turns-stale" : ""}`}>
             {turnsForCurrentPosition && turnsForCurrentPosition.length > 0 ? (
               turnsForCurrentPosition.map((t) => renderTurnRow(t, boardCtx))
             ) : (
