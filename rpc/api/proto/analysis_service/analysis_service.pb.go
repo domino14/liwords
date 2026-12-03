@@ -698,7 +698,7 @@ func (x *FailJobResponse) GetAccepted() bool {
 type RequestAnalysisRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	GameId        string                 `protobuf:"bytes,1,opt,name=game_id,json=gameId,proto3" json:"game_id,omitempty"`
-	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // Re-analyze even if completed (only allowed for legacy v0 results)
+	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // Re-analyze even if completed (only allowed for legacy v0 results, or a game changed since its analysis)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -983,11 +983,16 @@ func (x *GetAnalysisResultRequest) GetGameId() string {
 }
 
 type GetAnalysisResultResponse struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	Found         bool                        `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
-	ResultProto   []byte                      `protobuf:"bytes,2,opt,name=result_proto,json=resultProto,proto3" json:"result_proto,omitempty"` // Deprecated: raw bytes for backward compat
-	Result        *macondo.GameAnalysisResult `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`                              // Typed result
-	RunInfo       *AnalysisRunInfo            `protobuf:"bytes,4,opt,name=run_info,json=runInfo,proto3" json:"run_info,omitempty"`             // How this analysis was produced
+	state       protoimpl.MessageState      `protogen:"open.v1"`
+	Found       bool                        `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	ResultProto []byte                      `protobuf:"bytes,2,opt,name=result_proto,json=resultProto,proto3" json:"result_proto,omitempty"` // Deprecated: raw bytes for backward compat
+	Result      *macondo.GameAnalysisResult `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`                              // Typed result
+	RunInfo     *AnalysisRunInfo            `protobuf:"bytes,4,opt,name=run_info,json=runInfo,proto3" json:"run_info,omitempty"`             // How this analysis was produced
+	// The game was edited after it was analyzed (annotated games only), in a way
+	// that changes what the analysis would say: moves, racks, scores, turn
+	// order, lexicon and so on, but not notes or player names. The result no
+	// longer lines up with the game; it can be re-requested with force.
+	GameChanged   bool `protobuf:"varint,5,opt,name=game_changed,json=gameChanged,proto3" json:"game_changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1048,6 +1053,13 @@ func (x *GetAnalysisResultResponse) GetRunInfo() *AnalysisRunInfo {
 		return x.RunInfo
 	}
 	return nil
+}
+
+func (x *GetAnalysisResultResponse) GetGameChanged() bool {
+	if x != nil {
+		return x.GameChanged
+	}
+	return false
 }
 
 // AnalysisRunInfo describes the job that produced an analysis. The engine
@@ -1747,12 +1759,13 @@ const file_proto_analysis_service_analysis_service_proto_rawDesc = "" +
 	"\n" +
 	"\x06FAILED\x10\x04\"3\n" +
 	"\x18GetAnalysisResultRequest\x12\x17\n" +
-	"\agame_id\x18\x01 \x01(\tR\x06gameId\"\xc7\x01\n" +
+	"\agame_id\x18\x01 \x01(\tR\x06gameId\"\xea\x01\n" +
 	"\x19GetAnalysisResultResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12!\n" +
 	"\fresult_proto\x18\x02 \x01(\fR\vresultProto\x123\n" +
 	"\x06result\x18\x03 \x01(\v2\x1b.macondo.GameAnalysisResultR\x06result\x12<\n" +
-	"\brun_info\x18\x04 \x01(\v2!.analysis_service.AnalysisRunInfoR\arunInfo\"\xb0\x01\n" +
+	"\brun_info\x18\x04 \x01(\v2!.analysis_service.AnalysisRunInfoR\arunInfo\x12!\n" +
+	"\fgame_changed\x18\x05 \x01(\bR\vgameChanged\"\xb0\x01\n" +
 	"\x0fAnalysisRunInfo\x120\n" +
 	"\x14analyzed_by_username\x18\x01 \x01(\tR\x12analyzedByUsername\x12&\n" +
 	"\x0fcompleted_at_ms\x18\x02 \x01(\x03R\rcompletedAtMs\x12\x1f\n" +

@@ -388,6 +388,7 @@ func main() {
 	pushService := push.NewService(pushSender)
 	vdoWebhookService := vdowebhook.NewVDOWebhookService(stores.TournamentStore, cfg.VDOPollingIntervalSeconds)
 	analysisService := analysis.NewAnalysisService(stores.UserStore, stores.GameStore, stores.Queries, dbPool)
+	analysisService.SetGameDocumentStore(stores.GameDocumentStore)
 	if bucket := os.Getenv("ANALYSIS_UPLOAD_BUCKET"); bucket != "" {
 		analysisService.SetResultStore(analysis.NewS3ResultStore(s3Client, bucket))
 	} else {

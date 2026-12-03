@@ -23,6 +23,7 @@ import (
 	macondo "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/entity"
+	owstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/analysis_service"
@@ -94,9 +95,18 @@ func checkMacondoVersion(reported string) error {
 
 var tracer = otel.Tracer("analysis")
 
+// userRequestPriority is the queue priority of a job a user asked for: ahead
+// of automatic league analysis, at 0.
+const userRequestPriority = 5
+
 type GameStore interface {
 	Get(ctx context.Context, id string) (*entity.Game, error)
 	GetMetadata(ctx context.Context, id string) (*ipc.GameInfoResponse, error)
+}
+
+// GameDocumentStore reads annotated games, which live as game documents.
+type GameDocumentStore interface {
+	GetDocument(ctx context.Context, id string) (*ipc.GameDocument, error)
 }
 
 type AnalysisService struct {
@@ -108,6 +118,9 @@ type AnalysisService struct {
 	// resultStore holds analysis results; without one, results can be neither
 	// stored nor served.
 	resultStore ResultStore
+	// docStore reads annotated games, to tell whether one was edited after it
+	// was analyzed. Without one, no analysis is ever reported out of date.
+	docStore GameDocumentStore
 }
 
 func NewAnalysisService(userStore user.Store, gameStore GameStore, queries *models.Queries, dbPool *pgxpool.Pool) *AnalysisService {
@@ -122,6 +135,59 @@ func NewAnalysisService(userStore user.Store, gameStore GameStore, queries *mode
 // SetResultStore sets where analysis results are stored and read from.
 func (s *AnalysisService) SetResultStore(rs ResultStore) {
 	s.resultStore = rs
+}
+
+// SetGameDocumentStore sets where annotated games are read from.
+func (s *AnalysisService) SetGameDocumentStore(ds GameDocumentStore) {
+	s.docStore = ds
+}
+
+// annotatedGame returns the game document of an annotated game, or nil for a
+// native game (which has none) or when no document store is configured.
+func (s *AnalysisService) annotatedGame(ctx context.Context, gameID string) (*ipc.GameDocument, error) {
+	if s.docStore == nil {
+		return nil, nil
+	}
+	doc, err := s.docStore.GetDocument(ctx, gameID)
+	if errors.Is(err, owstores.ErrDoesNotExist) {
+		return nil, nil
+	}
+	return doc, err
+}
+
+// currentAnnotatedGame is annotatedGame for serving an analysis, where the
+// game is only used to say more about the result: a game that can't be read
+// is logged and treated as native, rather than failing the request.
+func (s *AnalysisService) currentAnnotatedGame(ctx context.Context, gameID string) *ipc.GameDocument {
+	doc, err := s.annotatedGame(ctx, gameID)
+	if err != nil {
+		log.Warn().Err(err).Str("game_id", gameID).Msg("could not read annotated game for its analysis")
+		return nil
+	}
+	return doc
+}
+
+// recordGameFingerprint stores the fingerprint of the game a worker just
+// claimed, which it is about to download and analyze. Taking it now rather
+// than on submission can only err one way: an edit landing between the claim
+// and the download makes a current analysis look out of date, which costs a
+// reanalysis; it never makes an out-of-date one look current.
+func (s *AnalysisService) recordGameFingerprint(ctx context.Context, jobID uuid.UUID, gameID string, worker pgtype.Text) {
+	var fp pgtype.Text
+	doc, err := s.annotatedGame(ctx, gameID)
+	if err != nil {
+		// Leave it NULL; the result is then checked by lining up its turns.
+		log.Warn().Err(err).Str("job_id", jobID.String()).Msg("could not read game to fingerprint it")
+	} else if doc != nil {
+		fp = pgtype.Text{String: GameFingerprint(doc), Valid: true}
+	}
+	if err := s.queries.SetJobGameFingerprint(ctx, models.SetJobGameFingerprintParams{
+		GameFingerprint:   fp,
+		ID:                jobID,
+		ClaimedByUserUuid: worker,
+	}); err != nil {
+		log.Warn().Err(err).Str("job_id", jobID.String()).Msg("could not store game fingerprint")
+	}
 }
 
 // deleteResult removes an object no job points to, in the background and
@@ -179,6 +245,8 @@ func (s *AnalysisService) ClaimJob(
 	if err := json.Unmarshal(job.ConfigJson, &config); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("invalid config: %w", err))
 	}
+
+	s.recordGameFingerprint(ctx, job.ID, job.GameID, userUUID)
 
 	log.Info().
 		Str("job_id", job.ID.String()).
@@ -602,13 +670,17 @@ func (s *AnalysisService) RequestAnalysis(
 				Str("previous_job_id", existingJob.ID.String()).
 				Msg("re-requesting analysis for previously failed job")
 		} else if req.Msg.Force && existingJob.Status == "completed" {
-			// Force re-analysis only allowed for legacy (v0) results
+			// Force re-analysis is allowed for legacy (v0) results, and for
+			// games edited since they were analyzed.
 			if existingJob.AnalysisVersion.Int32 >= 2 {
-				return connect.NewResponse(&pb.RequestAnalysisResponse{
-					Status:  pb.RequestAnalysisResponse_ALREADY_REQUESTED,
-					Message: "Analysis is already up to date",
-					JobId:   existingJob.ID.String(),
-				}), nil
+				if !s.completedJobGameChanged(ctx, existingJob) {
+					return connect.NewResponse(&pb.RequestAnalysisResponse{
+						Status:  pb.RequestAnalysisResponse_ALREADY_REQUESTED,
+						Message: "Analysis is already up to date",
+						JobId:   existingJob.ID.String(),
+					}), nil
+				}
+				return s.requeueChangedGame(ctx, user, existingJob)
 			}
 			// Legacy result — reset the existing job back to pending (same as admin RequeueAnalysis)
 			// Keep the old result: standings keep counting it until the new analysis lands
@@ -649,35 +721,8 @@ func (s *AnalysisService) RequestAnalysis(
 		}
 	}
 
-	// Check rate limit
-	// Volunteers (users who have completed analysis jobs) get 30 per day
-	// Regular users get 15 per day
-	requestCount, err := s.queries.GetUserRequestCountToday(ctx, user.UUID)
-	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to check rate limit: %w", err))
-	}
-
-	// Check if user has contributed to analysis (completed any jobs)
-	jobCount, err := s.queries.GetUserJobCount(ctx, pgtype.Text{String: user.UUID, Valid: true})
-	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to check contributor status: %w", err))
-	}
-
-	isContributor := jobCount > 0
-	dailyLimit := dailyAnalysisLimitRegular
-	if isContributor {
-		dailyLimit = dailyAnalysisLimitVolunteer
-	}
-
-	if requestCount >= dailyLimit {
-		message := fmt.Sprintf("You have reached the daily limit of %d analysis requests. Please try again tomorrow.", dailyLimit)
-		if !isContributor {
-			message += fmt.Sprintf(" Volunteers who run the analysis worker get %d requests per day!", dailyAnalysisLimitVolunteer)
-		}
-		return connect.NewResponse(&pb.RequestAnalysisResponse{
-			Status:  pb.RequestAnalysisResponse_RATE_LIMITED,
-			Message: message,
-		}), nil
+	if limited, err := s.rateLimited(ctx, user); err != nil || limited != nil {
+		return limited, err
 	}
 
 	// Create analysis job with higher priority for user requests
@@ -697,8 +742,7 @@ func (s *AnalysisService) RequestAnalysis(
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to marshal config: %w", err))
 	}
 
-	// User requests get priority 5 (higher than automatic league analysis at 0)
-	priority := pgtype.Int4{Int32: 5, Valid: true}
+	priority := pgtype.Int4{Int32: userRequestPriority, Valid: true}
 	requestedBy := pgtype.Text{String: user.UUID, Valid: true}
 
 	jobID, err := s.queries.CreateUserRequestedJob(ctx, models.CreateUserRequestedJobParams{
@@ -740,6 +784,101 @@ func (s *AnalysisService) RequestAnalysis(
 		Status:        pb.RequestAnalysisResponse_SUCCESS,
 		Message:       fmt.Sprintf("Analysis queued successfully! You are #%d in the queue.", queuePos),
 		JobId:         jobID.String(),
+		QueuePosition: queuePos,
+	}), nil
+}
+
+// rateLimited returns a RATE_LIMITED response if the user has used up today's
+// analysis requests, and nil if they may make another.
+// Volunteers (users who have completed analysis jobs) get 30 per day.
+// Regular users get 15 per day.
+func (s *AnalysisService) rateLimited(ctx context.Context, user *entity.User) (*connect.Response[pb.RequestAnalysisResponse], error) {
+	requestCount, err := s.queries.GetUserRequestCountToday(ctx, user.UUID)
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to check rate limit: %w", err))
+	}
+
+	// Check if user has contributed to analysis (completed any jobs)
+	jobCount, err := s.queries.GetUserJobCount(ctx, pgtype.Text{String: user.UUID, Valid: true})
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to check contributor status: %w", err))
+	}
+
+	isContributor := jobCount > 0
+	dailyLimit := dailyAnalysisLimitRegular
+	if isContributor {
+		dailyLimit = dailyAnalysisLimitVolunteer
+	}
+
+	if requestCount < dailyLimit {
+		return nil, nil
+	}
+	message := fmt.Sprintf("You have reached the daily limit of %d analysis requests. Please try again tomorrow.", dailyLimit)
+	if !isContributor {
+		message += fmt.Sprintf(" Volunteers who run the analysis worker get %d requests per day!", dailyAnalysisLimitVolunteer)
+	}
+	return connect.NewResponse(&pb.RequestAnalysisResponse{
+		Status:  pb.RequestAnalysisResponse_RATE_LIMITED,
+		Message: message,
+	}), nil
+}
+
+// completedJobGameChanged reports whether an annotated game was edited since
+// its completed analysis in a way that changes the analysis. The result is only
+// read when the job has no fingerprint to compare, so a fingerprinted job costs
+// no result-store read.
+func (s *AnalysisService) completedJobGameChanged(ctx context.Context, job models.GetJobByGameIDRow) bool {
+	doc := s.currentAnnotatedGame(ctx, job.GameID)
+	if doc == nil {
+		return false
+	}
+	var result *macondo.GameAnalysisResult
+	if !job.GameFingerprint.Valid {
+		r, err := s.loadResult(ctx, job)
+		if err != nil {
+			log.Warn().Err(err).Str("game_id", job.GameID).Msg("could not load analysis result to check it is current")
+			return false
+		}
+		result = r
+	}
+	return gameChanged(job.GameFingerprint.String, doc, result)
+}
+
+// requeueChangedGame reanalyzes a game edited since its analysis. It is a new
+// request as far as the user's daily limit goes, since it runs a whole new
+// analysis. The old result stays in place until the new one replaces it.
+func (s *AnalysisService) requeueChangedGame(ctx context.Context, user *entity.User, job models.GetJobByGameIDRow) (*connect.Response[pb.RequestAnalysisResponse], error) {
+	if limited, err := s.rateLimited(ctx, user); err != nil || limited != nil {
+		return limited, err
+	}
+	if err := s.queries.RequeueChangedGameJob(ctx, models.RequeueChangedGameJobParams{
+		Priority:            userRequestPriority,
+		RequestedByUserUuid: pgtype.Text{String: user.UUID, Valid: true},
+		ID:                  job.ID,
+	}); err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to requeue analysis: %w", err))
+	}
+	if err := s.queries.RecordUserAnalysisRequest(ctx, models.RecordUserAnalysisRequestParams{
+		UserUuid: user.UUID,
+		GameID:   job.GameID,
+		JobID:    pgtype.UUID{Bytes: job.ID, Valid: true},
+	}); err != nil {
+		log.Error().Err(err).Msg("failed to record user analysis request")
+	}
+	queuePos, err := s.queries.GetQueuePosition(ctx, job.ID)
+	if err != nil {
+		queuePos = 1
+	}
+	log.Info().
+		Str("job_id", job.ID.String()).
+		Str("game_id", job.GameID).
+		Str("user", user.Username).
+		Int32("queue_position", queuePos).
+		Msg("requeued analysis of a game edited since its analysis")
+	return connect.NewResponse(&pb.RequestAnalysisResponse{
+		Status:        pb.RequestAnalysisResponse_SUCCESS,
+		Message:       fmt.Sprintf("Re-analysis queued! You are #%d in the queue.", queuePos),
+		JobId:         job.ID.String(),
 		QueuePosition: queuePos,
 	}), nil
 }
@@ -827,10 +966,18 @@ func (s *AnalysisService) GetAnalysisResult(
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to load analysis result: %w", err))
 	}
 
+	// Only annotated games can change once over.
+	changed := false
+	if doc := s.currentAnnotatedGame(ctx, gameID); doc != nil {
+		changed = gameChanged(job.GameFingerprint.String, doc, result)
+		relabelPlayers(result, doc)
+	}
+
 	return connect.NewResponse(&pb.GetAnalysisResultResponse{
-		Found:   true,
-		Result:  result,
-		RunInfo: runInfoForJob(job),
+		Found:       true,
+		Result:      result,
+		RunInfo:     runInfoForJob(job),
+		GameChanged: changed,
 	}), nil
 }
 

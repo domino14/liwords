@@ -26,6 +26,14 @@ AND (
 ) < sqlc.arg(max_active)::INT
 RETURNING id, game_id, config_json;
 
+-- name: SetJobGameFingerprint :exec
+-- Records the fingerprint of the game a just-claimed job is about to analyze.
+-- Written on every claim, NULL included, so a reclaimed job never keeps the
+-- fingerprint of a game version an earlier claim saw.
+UPDATE analysis_jobs
+SET game_fingerprint = sqlc.narg(game_fingerprint)
+WHERE id = sqlc.arg(id) AND claimed_by_user_uuid = sqlc.arg(claimed_by_user_uuid);
+
 -- name: UpdateHeartbeat :exec
 -- Updates heartbeat timestamp and transitions to processing state
 UPDATE analysis_jobs
@@ -110,6 +118,7 @@ RETURNING id;
 SELECT
     aj.id, aj.game_id, aj.status, aj.config_json, aj.error_message,
     aj.completed_at, aj.created_at, aj.claimed_at, aj.analysis_version, aj.result_s3_key,
+    aj.game_fingerprint,
     COALESCE(u.username, '') as analyzed_by_username
 FROM analysis_jobs aj
 LEFT JOIN users u ON u.uuid = aj.claimed_by_user_uuid
@@ -224,6 +233,23 @@ SET status = 'pending',
     completed_at = NULL,
     retry_count = 0
 WHERE id = $1;
+
+-- name: RequeueChangedGameJob :exec
+-- A user asked to reanalyze a game edited since its analysis. Like
+-- ResetAnalysisJobKeepResult, but the job becomes theirs: user-requested
+-- priority, and they are notified when it completes.
+UPDATE analysis_jobs
+SET status = 'pending',
+    error_message = NULL,
+    claimed_by_user_uuid = NULL,
+    claimed_at = NULL,
+    heartbeat_at = NULL,
+    completed_at = NULL,
+    retry_count = 0,
+    priority = GREATEST(COALESCE(priority, 0), sqlc.arg(priority)::INT),
+    requested_by_user_uuid = sqlc.arg(requested_by_user_uuid),
+    request_type = 'user_requested'
+WHERE id = sqlc.arg(id);
 
 -- name: ResetAnalysisJobWithPriority :exec
 -- Resets job and sets custom priority (for batch requeue)
