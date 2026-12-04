@@ -26,6 +26,7 @@ import {
   PlayState,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { GameType } from "../gen/api/proto/ipc/omgwords_pb";
+import { AnalysisFailedReason } from "./analysis_failed_reason";
 import { ComputerAnalysis } from "./computer_analysis";
 import {
   ANALYZER_LAB_KEY,
@@ -854,9 +855,24 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
     }
   };
 
+  const failedReason =
+    analysisStatus === GetAnalysisStatusResponse_JobStatus.FAILED
+      ? (analysisStatusData?.errorMessage ?? "")
+      : "";
+
   const handleAnalysisButtonClick = useCallback(() => {
     if (analysisStatus === GetAnalysisStatusResponse_JobStatus.COMPLETED) {
       setShowComputerAnalysis(true);
+    } else if (failedReason) {
+      // Say why the last analysis failed: the game can often be fixed
+      // (an annotated game's partial rack) before asking again.
+      modal.confirm({
+        title: <p className="readable-text-color">Analysis Failed</p>,
+        content: <AnalysisFailedReason reason={failedReason} />,
+        okText: "Request Again",
+        cancelText: "Cancel",
+        onOk: handleRequestAnalysis,
+      });
     } else if (
       analysisStatus === null ||
       analysisStatus === GetAnalysisStatusResponse_JobStatus.NOT_FOUND ||
@@ -879,7 +895,13 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
       });
     }
     // Pending/Processing: button is disabled, no action needed
-  }, [analysisStatus, handleRequestAnalysis, modal, setShowComputerAnalysis]);
+  }, [
+    analysisStatus,
+    failedReason,
+    handleRequestAnalysis,
+    modal,
+    setShowComputerAnalysis,
+  ]);
 
   const placeMove = usePlaceMoveCallback();
 

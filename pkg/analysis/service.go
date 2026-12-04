@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -543,9 +544,25 @@ func SummaryColumns(result *macondo.GameAnalysisResult) (mi0, mi1 pgtype.Float8,
 
 const maxFailJobErrorLen = 1024
 
+// failJobReason is a worker's reason for a failed job as it is kept (and
+// shown to the players): valid UTF-8 (Postgres refuses other text), at most
+// maxFailJobErrorLen bytes, cut between characters.
+func failJobReason(msg string) string {
+	msg = strings.ToValidUTF8(msg, "\uFFFD")
+	if len(msg) <= maxFailJobErrorLen {
+		return msg
+	}
+	cut := maxFailJobErrorLen
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut]
+}
+
 // FailJob marks a job as permanently failed. Workers call this when they
-// recover from a panic on a deterministically corrupt game, so the job
-// doesn't waste its remaining retry budget on other volunteers.
+// recover from a panic on a deterministically corrupt game, or when a turn
+// fails again on a fresh engine, so the job doesn't waste its remaining
+// retry budget on other volunteers. The reason is shown to the players.
 func (s *AnalysisService) FailJob(
 	ctx context.Context,
 	req *connect.Request[pb.FailJobRequest],
@@ -566,10 +583,7 @@ func (s *AnalysisService) FailJob(
 		return nil, apiserver.InvalidArg("invalid job_id")
 	}
 
-	errMsg := req.Msg.ErrorMessage
-	if len(errMsg) > maxFailJobErrorLen {
-		errMsg = errMsg[:maxFailJobErrorLen]
-	}
+	errMsg := failJobReason(req.Msg.ErrorMessage)
 
 	userUUID := pgtype.Text{String: user.UUID, Valid: true}
 	if err := s.queries.FailJob(ctx, models.FailJobParams{
